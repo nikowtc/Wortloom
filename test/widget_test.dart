@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:palabra/utils/text_normalizer.dart';
+import 'package:wortloom/utils/text_normalizer.dart';
 
 void main() {
   group('TextNormalizer', () {

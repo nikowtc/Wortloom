@@ -3,11 +3,11 @@ import 'dart:collection';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:palabra/models/entry_model.dart';
-import 'package:palabra/services/firebase_service.dart';
-import 'package:palabra/services/guest_storage_service.dart';
-import 'package:palabra/theme/app_theme.dart';
-import 'package:palabra/utils/text_normalizer.dart';
+import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/services/firebase_service.dart';
+import 'package:wortloom/services/guest_storage_service.dart';
+import 'package:wortloom/theme/app_theme.dart';
+import 'package:wortloom/utils/text_normalizer.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -55,7 +55,7 @@ class EntryStats {
   }
 }
 
-/// Central state for the Palabra notebook app.
+/// Central state for the Wortloom notebook app.
 ///
 /// Supports two storage backends transparently:
 /// - **Authenticated (Firebase)**: streams `users/{uid}/entries` from Cloud Firestore.
@@ -323,7 +323,7 @@ class AppProvider extends ChangeNotifier {
       _uiLocale = (savedUiLocale == 'en') ? 'en' : 'tr';
       savedGuestMode = await _guestStorage.isGuestModeActive(_prefs);
     } catch (e) {
-      debugPrint('Palabra: SharedPreferences unavailable: $e');
+      debugPrint('Wortloom: SharedPreferences unavailable: $e');
     }
 
     if (_disposed) return;
@@ -387,7 +387,7 @@ class AppProvider extends ChangeNotifier {
         }
       },
       onError: (Object error) {
-        debugPrint('Palabra: authStateChanges error: $error');
+        debugPrint('Wortloom: authStateChanges error: $error');
         _isAuthenticated = false;
         _isEmailVerified = false;
         _isLoading = false;
@@ -410,7 +410,7 @@ class AppProvider extends ChangeNotifier {
         _safeNotify();
       },
       onError: (Object error) {
-        debugPrint('Palabra: entriesStream error: $error');
+        debugPrint('Wortloom: entriesStream error: $error');
         _syncErrorKind = SyncErrorKind.offlineCache;
         _safeNotify();
       },
@@ -520,7 +520,7 @@ class AppProvider extends ChangeNotifier {
         await _firebase.signOut();
       }
     } catch (e) {
-      debugPrint('Palabra: signOut error: $e');
+      debugPrint('Wortloom: signOut error: $e');
       rethrow;
     } finally {
       _isLoading = false;
@@ -542,7 +542,7 @@ class AppProvider extends ChangeNotifier {
     try {
       await _prefs?.setString('ui_locale', code);
     } catch (e) {
-      debugPrint('Palabra: failed saving ui_locale: $e');
+      debugPrint('Wortloom: failed saving ui_locale: $e');
     }
   }
 
@@ -687,7 +687,7 @@ class AppProvider extends ChangeNotifier {
     try {
       await _prefs?.setBool('theme_dark', _themeDark);
     } catch (e) {
-      debugPrint('Palabra: failed saving theme preference: $e');
+      debugPrint('Wortloom: failed saving theme preference: $e');
     }
   }
 

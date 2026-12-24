@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 
 /// Quiet, understated total-entry counter pill shown near the top header.
 ///
@@ -23,7 +23,7 @@ class EntryCounterBadge extends StatelessWidget {
   void _openBreakdown(BuildContext context) {
     final isDesktop = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
     if (isDesktop) {
-      showPalabraDialog<void>(
+      showWortloomDialog<void>(
         context: context,
         builder: (_) => Dialog(
           backgroundColor: Colors.transparent,
@@ -38,7 +38,7 @@ class EntryCounterBadge extends StatelessWidget {
         ),
       );
     } else {
-      showPalabraSheet<void>(
+      showWortloomSheet<void>(
         context: context,
         builder: (_) => Material(
           color: Colors.transparent,
@@ -54,7 +54,7 @@ class EntryCounterBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final label = s.entriesCount(stats.totalAll);
 
@@ -120,7 +120,7 @@ class _StatsBreakdownCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return Container(
@@ -289,7 +289,7 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
@@ -345,7 +345,7 @@ class _BreakdownRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final ratio = total > 0 ? (count / total).clamp(0.0, 1.0) : 0.0;
 
     return Column(
@@ -401,7 +401,7 @@ class _CategoryCountRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(

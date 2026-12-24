@@ -11,8 +11,8 @@ Trilingual personal language notebook (German `de`, English `en`, Spanish `es`) 
 - `lib/services/firebase_service.dart` — Email/password `signIn`, `signUp` (immediately triggers `sendEmailVerification()`), `sendVerificationEmail()`, `reloadUser()` (with forced ID token refresh for Firestore rules), `sendPasswordResetEmail(email)`, `deleteAccount()` (batch-deletes `users/{uid}/entries` + `users/{uid}` then deletes Auth user), `signOut`, localized auth errors, and user-isolated Firestore CRUD strictly under `users/{uid}/entries`.
 - `lib/services/guest_storage_service.dart` — Local JSON persistence (`palabra_guest_entries_v1`) and guest session flag (`palabra_guest_mode`) via `SharedPreferences`. Zero Firestore calls.
 - `lib/providers/app_provider.dart` — Central `ChangeNotifier`: auth + email-verification gate (`isEmailVerified`, `needsEmailVerification`) + guest state, in-memory memoized filtering (`filteredEntries`, `activeTabTags`, `stats`), study language (`de|en|es`), UI locale (`tr|en`), theme (`light|dark`), date filters, verification/password-reset/account-deletion actions, and transparent CRUD routing (Firestore vs Guest).
-- `lib/theme/app_theme.dart` — `AppBreakpoints` (`desktop: 820`, `wideDesktop: 1140`, `maxContentWidth: 1220`), `PalabraColors` ThemeExtension (Warm Paper light / Warm Charcoal dark), Material 3 `AppTheme`.
-- `lib/theme/app_motion.dart` — Centralized motion tokens (`fast: 150ms`, `normal: 200ms`, `emphasized: 230ms`, `easeOutCubic` / `easeOutQuart`) and primitives: `showPalabraDialog`, `showPalabraSheet`, `StaggeredEntrance`, `PalabraContentSwitcher`, `HoverInteractive`.
+- `lib/theme/app_theme.dart` — `AppBreakpoints` (`desktop: 820`, `wideDesktop: 1140`, `maxContentWidth: 1220`), `WortloomColors` ThemeExtension (Warm Paper light / Warm Charcoal dark), Material 3 `AppTheme`.
+- `lib/theme/app_motion.dart` — Centralized motion tokens (`fast: 150ms`, `normal: 200ms`, `emphasized: 230ms`, `easeOutCubic` / `easeOutQuart`) and primitives: `showWortloomDialog`, `showWortloomSheet`, `StaggeredEntrance`, `WortloomContentSwitcher`, `HoverInteractive`.
 - `lib/screens/login_screen.dart` — Sign In / Sign Up segmented form + "Forgot password?" (`sendPasswordResetEmail`) dialog + Guest ("Misafir"/"Guest") button with offline-only confirmation dialog + top-right TR/EN toggle.
 - `lib/screens/email_verification_screen.dart` — Localized (TR/EN) email verification gate shown to signed-in unverified users (guest mode exempt): displays user email, "I verified, continue" (`reloadUser`), "Resend email" with 60s cooldown timer, and "Sign out".
 - `lib/screens/home_screen.dart` — Responsive shell:
@@ -32,7 +32,7 @@ Trilingual personal language notebook (German `de`, English `en`, Spanish `es`) 
 2. **Guest Mode**: If active (or entered via `enterGuestMode()`), entries load/save exclusively via `GuestStorageService` (JSON in `SharedPreferences`). Firestore is never initialized/subscribed/queried, and email verification is bypassed.
 3. **Authenticated Mode & Verification Gate**:
    - Sign-up calls `createUserWithEmailAndPassword` followed immediately by `sendEmailVerification()`.
-   - When `user != null && !user.emailVerified`, `PalabraApp` routes to `EmailVerificationScreen` and Firestore listeners remain paused until verification completes.
+   - When `user != null && !user.emailVerified`, `WortloomApp` routes to `EmailVerificationScreen` and Firestore listeners remain paused until verification completes.
    - Pressing "I verified, continue" runs `reloadUser()` + `getIdToken(true)` so Cloud Firestore rules immediately observe `email_verified == true`, then activates `ensureFirestoreSettings()` and subscribes to `users/{uid}/entries` ordered by `createdAt desc`. All filtering stays in-memory (zero composite indexes needed).
 4. **Password Reset**: `LoginScreen` exposes "Forgot password?" in Sign In mode, opening a dialog that sends a reset link via `sendPasswordResetEmail(email)` with localized confirmation/error feedback.
 5. **Account Deletion**: Authenticated (non-guest) users can choose "Delete Account" from the Desktop account menu or Mobile `⋮` menu. After a two-step confirmation dialog (warning → explicit checkbox confirmation), `FirebaseService.deleteAccount()` batch-deletes all documents under `users/{uid}/entries` (chunked at 450 writes/batch) and `users/{uid}`, then deletes the Firebase Auth user and returns to `LoginScreen`. `requires-recent-login` surfaces a localized re-authentication instruction.
@@ -48,6 +48,6 @@ Trilingual personal language notebook (German `de`, English `en`, Spanish `es`) 
 - **Palette**: Warm Paper (`#FAF9F6` canvas, `#FFFFFF` surface, `#B54D35` terracotta accent) / Warm Charcoal (`#141413` canvas, `#1D1D1B` surface, `#D9775F` accent).
 - **Motion**: Strictly `150–230ms`, zero bounce (`Curves.easeOutCubic` / `Curves.easeOutQuart`).
   - Cards: `StaggeredEntrance` (`22ms` step capped at index 7) + `HoverInteractive` (`1.5px` desktop lift).
-  - View switches (language/category/day): `PalabraContentSwitcher` (`200ms` fade + micro vertical slide).
-  - Modals: `showPalabraDialog` (scale `0.955 → 1.0` + fade) and `showPalabraSheet` (slide + scale `0.985 → 1.0` + fade).
+  - View switches (language/category/day): `WortloomContentSwitcher` (`200ms` fade + micro vertical slide).
+  - Modals: `showWortloomDialog` (scale `0.955 → 1.0` + fade) and `showWortloomSheet` (slide + scale `0.985 → 1.0` + fade).
 - **Tags**: Compact `borderRadius: 999` single-line intrinsic-width pills (`11.5px` on desktop cards / `10.5px` on mobile cards; `12px` in desktop horizontal filter strip).

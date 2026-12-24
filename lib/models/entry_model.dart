@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:palabra/utils/text_normalizer.dart';
+import 'package:wortloom/utils/text_normalizer.dart';
 
 /// A single notebook entry: word, grammar rule, or example sentence.
 /// Trilingual study notebook: German ('de'), English ('en'), or Spanish ('es').

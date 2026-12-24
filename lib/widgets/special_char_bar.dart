@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 
 /// Compact tactile keycap strip for German (`ä ö ü ß`) and Spanish
 /// (`á é í ó ú ñ ü ¿ ¡`) special characters.
@@ -45,7 +45,7 @@ class _SpecialCharBarState extends State<SpecialCharBar> {
       return const SizedBox.shrink();
     }
 
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final chars = _charsFor(widget.language);
     final isSpanish = widget.language == 'es';
@@ -103,7 +103,7 @@ class _KeyCap extends StatelessWidget {
   final bool active;
   final double width;
   final VoidCallback onTap;
-  final PalabraColors colors;
+  final WortloomColors colors;
 
   const _KeyCap({
     required this.label,

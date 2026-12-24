@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/models/entry_model.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
-import 'package:palabra/widgets/special_char_bar.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
+import 'package:wortloom/widgets/special_char_bar.dart';
 
 /// Editorial add/edit entry surface.
 ///
@@ -162,7 +162,7 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final isWide = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
     final effectiveLang = widget.initial?.language ?? widget.language;
@@ -463,7 +463,7 @@ class _FieldLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     return Row(
       children: [
@@ -504,7 +504,7 @@ class _CategoryPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(

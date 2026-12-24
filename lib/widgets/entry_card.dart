@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/models/entry_model.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 
 /// Editorial paper card with open-by-default reading hierarchy.
 ///
@@ -48,7 +48,7 @@ class _EntryCardState extends State<EntryCard> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final e = widget.entry;
     final isSentence = e.type == 'sentence';
@@ -440,7 +440,7 @@ class _CardTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
@@ -496,7 +496,7 @@ class _CardActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -541,7 +541,7 @@ class _IconAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Tooltip(
       message: tooltip,
       child: HoverInteractive(
@@ -574,7 +574,7 @@ class _MobileCardMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     return SizedBox(
       width: 28,

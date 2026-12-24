@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 
 /// Editorial date filter dialog supporting single-day, before/after, and range filters.
 class DateFilterDialog extends StatefulWidget {
@@ -39,7 +39,7 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final provider = appProviderOf(context);
     final hasActiveFilter = provider.dateFilterMode != DateFilterMode.none;
@@ -173,7 +173,7 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
     );
   }
 
-  Widget _buildSingleDateSection(PalabraColors c, AppStrings s) {
+  Widget _buildSingleDateSection(WortloomColors c, AppStrings s) {
     final now = DateTime.now();
     final safeInitial = (_singleDate != null && !_singleDate!.isAfter(now))
         ? _singleDate!
@@ -230,7 +230,7 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
     );
   }
 
-  Widget _buildRangeSection(PalabraColors c, AppStrings s) {
+  Widget _buildRangeSection(WortloomColors c, AppStrings s) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -313,7 +313,7 @@ class _ChoiceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
@@ -358,7 +358,7 @@ class _RangeField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final formatted =
         date != null ? s.formatFullDate(date!) : s.selectDatePlaceholder;

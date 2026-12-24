@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/services/firebase_service.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/services/firebase_service.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 /// Localized (TR/EN) verification gate shown to signed-in users whose email
@@ -128,7 +128,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final provider = appProviderOf(context);
     final email = context.select<AppProvider, String?>((p) => p.userEmail) ?? '';

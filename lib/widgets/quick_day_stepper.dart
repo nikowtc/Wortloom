@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 /// Compact editorial day stepper (`< All days >`, `< Today >`, `< Yesterday >`).
@@ -22,7 +22,7 @@ class QuickDayStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return Selector<AppProvider, ({DateFilterMode mode, DateTime? primary})>(

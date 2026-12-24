@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Centralized motion tokens and transition helpers for Palabra.
+/// Centralized motion tokens and transition helpers for Wortloom.
 ///
 /// Strictly follows a crisp, utilitarian editorial motion grammar:
 /// - All transitions live within 150–240ms.
@@ -24,7 +24,7 @@ class AppMotion {
 }
 
 /// Crisp, non-bouncing fade + scale dialog presentation (200ms).
-Future<T?> showPalabraDialog<T>({
+Future<T?> showWortloomDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
@@ -55,7 +55,7 @@ Future<T?> showPalabraDialog<T>({
 }
 
 /// Smooth editorial modal bottom sheet presentation (220ms) with subtle scale + fade.
-Future<T?> showPalabraSheet<T>({
+Future<T?> showWortloomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool isScrollControlled = true,
@@ -166,12 +166,12 @@ class _StaggeredEntranceState extends State<StaggeredEntrance>
 }
 
 /// Crisp top-aligned [AnimatedSwitcher] for smooth language, category, and day transitions.
-class PalabraContentSwitcher extends StatelessWidget {
+class WortloomContentSwitcher extends StatelessWidget {
   final Object switchKey;
   final Widget child;
   final Duration duration;
 
-  const PalabraContentSwitcher({
+  const WortloomContentSwitcher({
     super.key,
     required this.switchKey,
     required this.child,

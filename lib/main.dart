@@ -2,14 +2,14 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:palabra/firebase_options.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/screens/email_verification_screen.dart';
-import 'package:palabra/screens/home_screen.dart';
-import 'package:palabra/screens/login_screen.dart';
-import 'package:palabra/services/firebase_service.dart' as palabra_firebase;
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/firebase_options.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/screens/email_verification_screen.dart';
+import 'package:wortloom/screens/home_screen.dart';
+import 'package:wortloom/screens/login_screen.dart';
+import 'package:wortloom/services/firebase_service.dart' as wortloom_firebase;
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 void main() async {
@@ -28,14 +28,14 @@ void main() async {
 
   runApp(
     ChangeNotifierProvider(
-      create: (_) => AppProvider(palabra_firebase.FirebaseService.instance),
-      child: const PalabraApp(),
+      create: (_) => AppProvider(wortloom_firebase.FirebaseService.instance),
+      child: const WortloomApp(),
     ),
   );
 }
 
-class PalabraApp extends StatelessWidget {
-  const PalabraApp({super.key});
+class WortloomApp extends StatelessWidget {
+  const WortloomApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +107,7 @@ class _StartupSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Scaffold(
       backgroundColor: c.canvas,
       body: Center(

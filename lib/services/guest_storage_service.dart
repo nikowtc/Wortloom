@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:palabra/models/entry_model.dart';
+import 'package:wortloom/models/entry_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Local persistent JSON storage for Guest mode backed by [SharedPreferences].
@@ -43,7 +43,7 @@ class GuestStorageService {
       result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return result;
     } catch (e) {
-      debugPrint('Palabra: failed to decode guest entries: $e');
+      debugPrint('Wortloom: failed to decode guest entries: $e');
       return const <EntryModel>[];
     }
   }

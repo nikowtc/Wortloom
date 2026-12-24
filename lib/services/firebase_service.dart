@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/models/entry_model.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/models/entry_model.dart';
 
-/// Thin wrapper over Firebase Auth + Cloud Firestore for Palabra.
+/// Thin wrapper over Firebase Auth + Cloud Firestore for Wortloom.
 ///
 /// All Firestore reads and writes are strictly scoped under `users/{uid}/entries`
 /// so every authenticated user's notebook is completely isolated.
@@ -51,7 +51,7 @@ class FirebaseService {
     try {
       await credential.user?.sendEmailVerification();
     } catch (e) {
-      debugPrint('Palabra: initial sendEmailVerification failed: $e');
+      debugPrint('Wortloom: initial sendEmailVerification failed: $e');
     }
     return credential;
   }
@@ -123,7 +123,7 @@ class FirebaseService {
       profileBatch.delete(userDoc);
       await profileBatch.commit();
     } catch (e) {
-      debugPrint('Palabra: skipped optional user doc delete: $e');
+      debugPrint('Wortloom: skipped optional user doc delete: $e');
     }
 
     // Delete the Firebase Auth user account.
@@ -167,7 +167,7 @@ class FirebaseService {
             try {
               entries.add(EntryModel.fromFirestore(doc.id, doc.data()));
             } catch (e) {
-              debugPrint('Palabra: skipped malformed entry ${doc.id}: $e');
+              debugPrint('Wortloom: skipped malformed entry ${doc.id}: $e');
             }
           }
           return entries;
@@ -204,7 +204,7 @@ class FirebaseService {
       // automatically when connectivity resumes.
       unawaited(
         writeFuture.catchError((Object e) {
-          debugPrint('Palabra: deferred saveEntry sync failed: $e');
+          debugPrint('Wortloom: deferred saveEntry sync failed: $e');
         }),
       );
     }
@@ -224,7 +224,7 @@ class FirebaseService {
     } on TimeoutException {
       unawaited(
         deleteFuture.catchError((Object e) {
-          debugPrint('Palabra: deferred deleteEntry sync failed: $e');
+          debugPrint('Wortloom: deferred deleteEntry sync failed: $e');
         }),
       );
     }

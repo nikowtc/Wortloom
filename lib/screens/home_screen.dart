@@ -1,17 +1,17 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/models/entry_model.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/services/firebase_service.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
-import 'package:palabra/widgets/date_filter_dialog.dart';
-import 'package:palabra/widgets/entry_card.dart';
-import 'package:palabra/widgets/entry_editor_sheet.dart';
-import 'package:palabra/widgets/quick_day_stepper.dart';
-import 'package:palabra/widgets/stats_popover.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/services/firebase_service.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
+import 'package:wortloom/widgets/date_filter_dialog.dart';
+import 'package:wortloom/widgets/entry_card.dart';
+import 'package:wortloom/widgets/entry_editor_sheet.dart';
+import 'package:wortloom/widgets/quick_day_stepper.dart';
+import 'package:wortloom/widgets/stats_popover.dart';
 import 'package:provider/provider.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -45,13 +45,13 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (isDesktop) {
-      showPalabraDialog<void>(
+      showWortloomDialog<void>(
         context: context,
         barrierDismissible: true,
         builder: (_) => editor,
       );
     } else {
-      showPalabraSheet<void>(
+      showWortloomSheet<void>(
         context: context,
         isScrollControlled: true,
         builder: (_) => editor,
@@ -103,9 +103,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _confirmDelete(EntryModel entry) async {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.read(context);
-    final confirmed = await showPalabraDialog<bool>(
+    final confirmed = await showWortloomDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(
@@ -159,11 +159,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _confirmSignOut() async {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.read(context);
     final isGuest = appProviderOf(context).isGuest;
 
-    final confirmed = await showPalabraDialog<bool>(
+    final confirmed = await showWortloomDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(
@@ -214,7 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final s = AppStrings.read(context);
     final messenger = ScaffoldMessenger.of(context);
-    final deleted = await showPalabraDialog<bool>(
+    final deleted = await showWortloomDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _DeleteAccountDialog(
@@ -233,7 +233,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openDateFilterDialog() {
-    showPalabraDialog<void>(
+    showWortloomDialog<void>(
       context: context,
       builder: (_) => const DateFilterDialog(),
     );
@@ -246,7 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final isDesktop = _isDesktop(context);
 
     return Consumer<AppProvider>(
@@ -335,7 +335,7 @@ class _DesktopEditorialLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final stats = provider.stats;
     final entries = provider.filteredEntries;
@@ -572,7 +572,7 @@ class _DesktopEditorialLayout extends StatelessWidget {
                           const SizedBox(height: 16),
 
                           // Smooth AnimatedSwitcher on language / category / date changes
-                          PalabraContentSwitcher(
+                          WortloomContentSwitcher(
                             switchKey: switchKey,
                             child: entries.isEmpty
                                 ? _EditorialEmptyState(
@@ -689,7 +689,7 @@ class _EditorialUnderlineTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -713,7 +713,7 @@ class _UnderlineTabItem extends StatelessWidget {
   final String label;
   final int count;
   final bool active;
-  final PalabraColors colors;
+  final WortloomColors colors;
   final VoidCallback onTap;
 
   const _UnderlineTabItem({
@@ -791,7 +791,7 @@ class _DesktopLanguageSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return Container(
@@ -833,7 +833,7 @@ class _LangSegment extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Tooltip(
       message: tooltip,
       child: HoverInteractive(
@@ -882,7 +882,7 @@ class _UiLocaleTogglePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Tooltip(
       message: tooltip,
       child: HoverInteractive(
@@ -927,7 +927,7 @@ class _DesktopPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       hoverLift: 0.75,
@@ -971,7 +971,7 @@ class _GuestPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
       decoration: BoxDecoration(
@@ -1023,7 +1023,7 @@ class _MobileErgonomicLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final stats = provider.stats;
     final entries = provider.filteredEntries;
@@ -1324,7 +1324,7 @@ class _MobileErgonomicLayout extends StatelessWidget {
 
           // 5. Spacious vertical reading feed with smooth AnimatedSwitcher
           Expanded(
-            child: PalabraContentSwitcher(
+            child: WortloomContentSwitcher(
               switchKey: switchKey,
               child: entries.isEmpty
                   ? SingleChildScrollView(
@@ -1384,7 +1384,7 @@ class _MobileBottomDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final stats = provider.stats;
 
@@ -1455,7 +1455,7 @@ class _BottomCategoryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1524,7 +1524,7 @@ class _BrandWordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -1572,7 +1572,7 @@ class _SearchInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final compact = height <= 34;
 
@@ -1649,7 +1649,7 @@ class _HeaderIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Tooltip(
       message: tooltip,
       child: HoverInteractive(
@@ -1806,7 +1806,7 @@ class _FilterTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
@@ -1864,7 +1864,7 @@ class _DesktopAccountMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return PopupMenuButton<String>(
@@ -2003,7 +2003,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return AlertDialog(
@@ -2229,7 +2229,7 @@ class _DateFilterTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final label = _label(s);
     if (label.isEmpty) return const SizedBox.shrink();
@@ -2274,7 +2274,7 @@ class _SyncNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
@@ -2317,7 +2317,7 @@ class _EditorialEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return Padding(

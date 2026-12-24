@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:palabra/l10n/app_strings.dart';
-import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/services/firebase_service.dart';
-import 'package:palabra/theme/app_motion.dart';
-import 'package:palabra/theme/app_theme.dart';
+import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/providers/app_provider.dart';
+import 'package:wortloom/services/firebase_service.dart';
+import 'package:wortloom/theme/app_motion.dart';
+import 'package:wortloom/theme/app_theme.dart';
 
 /// Editorial minimal Sign In / Sign Up & Guest entry screen.
 ///
 /// Navigation to [HomeScreen] is driven reactively by [AppProvider.hasSession]
-/// in [PalabraApp] so the navigator stack never becomes stale on sign-out.
+/// in [WortloomApp] so the navigator stack never becomes stale on sign-out.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -95,10 +95,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _confirmGuestMode() async {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.read(context);
 
-    final confirmed = await showPalabraDialog<bool>(
+    final confirmed = await showWortloomDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Row(
@@ -146,7 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _openForgotPasswordDialog() async {
     final s = AppStrings.read(context);
-    final sent = await showPalabraDialog<bool>(
+    final sent = await showWortloomDialog<bool>(
       context: context,
       builder: (_) => _ForgotPasswordDialog(
         initialEmail: _emailController.text.trim(),
@@ -164,7 +164,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final provider = appProviderOf(context);
 
@@ -584,7 +584,7 @@ class _AuthModeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
@@ -673,7 +673,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final c = PalabraColors.of(context);
+    final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
 
     return AlertDialog(

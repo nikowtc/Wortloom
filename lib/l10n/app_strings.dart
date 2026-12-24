@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:palabra/providers/app_provider.dart';
+import 'package:wortloom/providers/app_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Supported UI locales for Wortloom.

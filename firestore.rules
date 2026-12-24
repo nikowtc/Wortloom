@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Palabra Cloud Firestore Security Rules
+// Wortloom Cloud Firestore Security Rules
 // Paste directly into Firebase Console -> Firestore Database -> Rules.
 // Strictly isolates every user's notebook under users/{userId}/entries/{entryId}
 // and requires a verified email address for all database access.

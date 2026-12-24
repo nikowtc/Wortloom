@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Responsive layout breakpoints and editorial spacing tokens for Palabra.
+/// Responsive layout breakpoints and editorial spacing tokens for Wortloom.
 class AppBreakpoints {
   AppBreakpoints._();
 
@@ -21,7 +21,7 @@ class AppBreakpoints {
 /// - Dark mode: layered warm charcoal (#141413 / #1D1D1B) + warm ivory + lifted terracotta.
 /// - Zero neon gradients, zero pure #000000 backgrounds, zero heavy drop shadows.
 @immutable
-class PalabraColors extends ThemeExtension<PalabraColors> {
+class WortloomColors extends ThemeExtension<WortloomColors> {
   final Color canvas;
   final Color surface;
   final Color surfaceHover;
@@ -40,7 +40,7 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
   final Color destructive;
   final Color destructiveSoft;
 
-  const PalabraColors({
+  const WortloomColors({
     required this.canvas,
     required this.surface,
     required this.surfaceHover,
@@ -61,7 +61,7 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
   });
 
   /// Light mode — "Warm Paper"
-  static const PalabraColors light = PalabraColors(
+  static const WortloomColors light = WortloomColors(
     canvas: Color(0xFFFAF9F6),
     surface: Color(0xFFFFFFFF),
     surfaceHover: Color(0xFFF6F3EC),
@@ -82,7 +82,7 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
   );
 
   /// Dark mode — "Warm Charcoal"
-  static const PalabraColors dark = PalabraColors(
+  static const WortloomColors dark = WortloomColors(
     canvas: Color(0xFF141413),
     surface: Color(0xFF1D1D1B),
     surfaceHover: Color(0xFF242320),
@@ -102,14 +102,14 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
     destructiveSoft: Color(0xFF2F1D1C),
   );
 
-  static PalabraColors of(BuildContext context) {
-    final ext = Theme.of(context).extension<PalabraColors>();
+  static WortloomColors of(BuildContext context) {
+    final ext = Theme.of(context).extension<WortloomColors>();
     if (ext != null) return ext;
     return Theme.of(context).brightness == Brightness.dark ? dark : light;
   }
 
   @override
-  PalabraColors copyWith({
+  WortloomColors copyWith({
     Color? canvas,
     Color? surface,
     Color? surfaceHover,
@@ -128,7 +128,7 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
     Color? destructive,
     Color? destructiveSoft,
   }) {
-    return PalabraColors(
+    return WortloomColors(
       canvas: canvas ?? this.canvas,
       surface: surface ?? this.surface,
       surfaceHover: surfaceHover ?? this.surfaceHover,
@@ -150,9 +150,9 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
   }
 
   @override
-  PalabraColors lerp(ThemeExtension<PalabraColors>? other, double t) {
-    if (other is! PalabraColors) return this;
-    return PalabraColors(
+  WortloomColors lerp(ThemeExtension<WortloomColors>? other, double t) {
+    if (other is! WortloomColors) return this;
+    return WortloomColors(
       canvas: Color.lerp(canvas, other.canvas, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
       surfaceHover: Color.lerp(surfaceHover, other.surfaceHover, t)!,
@@ -174,14 +174,14 @@ class PalabraColors extends ThemeExtension<PalabraColors> {
   }
 }
 
-/// Builds the complete Material 3 ThemeData around [PalabraColors].
+/// Builds the complete Material 3 ThemeData around [WortloomColors].
 class AppTheme {
   AppTheme._();
 
-  static ThemeData lightTheme() => _build(Brightness.light, PalabraColors.light);
-  static ThemeData darkTheme() => _build(Brightness.dark, PalabraColors.dark);
+  static ThemeData lightTheme() => _build(Brightness.light, WortloomColors.light);
+  static ThemeData darkTheme() => _build(Brightness.dark, WortloomColors.dark);
 
-  static ThemeData _build(Brightness brightness, PalabraColors c) {
+  static ThemeData _build(Brightness brightness, WortloomColors c) {
     final defaultBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: c.border, width: 1),

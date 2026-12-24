@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/models/entry_model.dart';
 
 /// Thin wrapper over Firebase Auth + Cloud Firestore for Palabra.
+///
+/// All Firestore reads and writes are strictly scoped under `users/{uid}/entries`
+/// so every authenticated user's notebook is completely isolated.
 class FirebaseService {
   FirebaseService._();
   static final FirebaseService instance = FirebaseService._();
@@ -10,9 +17,13 @@ class FirebaseService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
+  bool _settingsApplied = false;
+
   /// Ensure Firestore settings enable persistent cache so Windows and Android
   /// both store unlimited offline data (non-blocking local writes).
   Future<void> ensureFirestoreSettings() async {
+    if (_settingsApplied) return;
+    _settingsApplied = true;
     try {
       _firestore.settings = const Settings(
         persistenceEnabled: true,
@@ -23,9 +34,108 @@ class FirebaseService {
     }
   }
 
-  /// Sign in with email/password (login only, no sign-up).
+  /// Sign in with email/password.
   Future<UserCredential> signIn(String email, String password) async {
-    return await _auth.signInWithEmailAndPassword(email: email, password: password);
+    return await _auth.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+  }
+
+  /// Create a new account with email/password and immediately send a verification email.
+  Future<UserCredential> signUp(String email, String password) async {
+    final credential = await _auth.createUserWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+    try {
+      await credential.user?.sendEmailVerification();
+    } catch (e) {
+      debugPrint('Palabra: initial sendEmailVerification failed: $e');
+    }
+    return credential;
+  }
+
+  /// Sends a verification email to the currently signed-in user.
+  Future<void> sendVerificationEmail() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(code: 'user-not-found');
+    }
+    await user.sendEmailVerification();
+  }
+
+  /// Reloads the currently signed-in user from Firebase Auth and returns
+  /// whether their email address has been verified.
+  ///
+  /// When verified, forces an ID token refresh so Cloud Firestore security rules
+  /// immediately observe `request.auth.token.email_verified == true`.
+  Future<bool> reloadUser() async {
+    final user = _auth.currentUser;
+    if (user == null) return false;
+    await user.reload();
+    final refreshed = _auth.currentUser;
+    if (refreshed != null && refreshed.emailVerified) {
+      await refreshed.getIdToken(true);
+      return true;
+    }
+    return refreshed?.emailVerified ?? false;
+  }
+
+  /// Sends a password reset email to [email].
+  Future<void> sendPasswordResetEmail(String email) async {
+    await _auth.sendPasswordResetEmail(email: email.trim());
+  }
+
+  /// Permanently deletes all entries under `users/{uid}/entries` (in Firestore
+  /// batches), deletes the optional `users/{uid}` profile doc, and then deletes
+  /// the Firebase Auth account.
+  ///
+  /// Throws [FirebaseAuthException] (for example `requires-recent-login`) if
+  /// Firebase Auth rejects account deletion.
+  Future<void> deleteAccount() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(code: 'user-not-found');
+    }
+
+    final uid = user.uid;
+    final userDoc = _firestore.collection('users').doc(uid);
+    final entriesCol = userDoc.collection('entries');
+
+    // Batch-delete all documents under users/{uid}/entries (max 450 ops per batch
+    // to stay safely under Firestore's 500-write batch limit).
+    final snapshot = await entriesCol.get();
+    final docs = snapshot.docs;
+    const chunkSize = 450;
+    for (var i = 0; i < docs.length; i += chunkSize) {
+      final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+      final batch = _firestore.batch();
+      for (var j = i; j < end; j++) {
+        batch.delete(docs[j].reference);
+      }
+      await batch.commit();
+    }
+
+    // Delete optional user profile document if present.
+    try {
+      final profileBatch = _firestore.batch();
+      profileBatch.delete(userDoc);
+      await profileBatch.commit();
+    } catch (e) {
+      debugPrint('Palabra: skipped optional user doc delete: $e');
+    }
+
+    // Delete the Firebase Auth user account.
+    await user.delete();
+  }
+
+  /// Maps FirebaseAuthException codes to localized, user-friendly messages.
+  static String formatAuthError(Object error, AppStrings s) {
+    if (error is FirebaseAuthException) {
+      return s.authError(error.code);
+    }
+    return s.authUnexpectedError;
   }
 
   User? get currentUser => _auth.currentUser;
@@ -34,30 +144,89 @@ class FirebaseService {
 
   Future<void> signOut() async => await _auth.signOut();
 
-  /// Stream of all entries for the authenticated user, ordered by createdAt desc.
-  /// All filtering (type / tag / search / date) happens in-memory in AppProvider.
+  /// Returns the authenticated user's isolated entries collection: `users/{uid}/entries`.
+  CollectionReference<Map<String, dynamic>>? _userEntriesCollection() {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return null;
+    return _firestore.collection('users').doc(uid).collection('entries');
+  }
+
+  /// Stream of all entries for the authenticated user (`users/{uid}/entries`),
+  /// ordered by createdAt desc. All filtering happens in-memory in [AppProvider].
   Stream<List<EntryModel>> entriesStream() {
-    return _firestore
-        .collection('entries')
+    final collection = _userEntriesCollection();
+    if (collection == null) {
+      return Stream<List<EntryModel>>.value(const <EntryModel>[]);
+    }
+    return collection
         .orderBy('createdAt', descending: true)
         .snapshots()
         .map((snapshot) {
-          return snapshot.docs
-              .map((doc) => EntryModel.fromFirestore(doc.id, doc.data()))
-              .toList();
+          final entries = <EntryModel>[];
+          for (final doc in snapshot.docs) {
+            try {
+              entries.add(EntryModel.fromFirestore(doc.id, doc.data()));
+            } catch (e) {
+              debugPrint('Palabra: skipped malformed entry ${doc.id}: $e');
+            }
+          }
+          return entries;
         });
   }
 
-  /// Create or update an entry. [entry.id] empty => create.
+  /// Create or update an entry under `users/{uid}/entries`. [entry.id] empty => create.
+  ///
+  /// Uses a bounded server-ack wait so offline writes persist immediately in
+  /// Firestore's local cache without blocking the UI indefinitely.
   Future<void> saveEntry(EntryModel entry) async {
-    final doc = entry.id.isEmpty
-        ? _firestore.collection('entries').doc()
-        : _firestore.collection('entries').doc(entry.id);
-    await doc.set(entry.copyWith(id: doc.id).toFirestore(), SetOptions(merge: true));
+    final collection = _userEntriesCollection();
+    if (collection == null) {
+      throw StateError('Cannot save entry to Firestore without an authenticated user.');
+    }
+
+    final isUpdate = entry.id.trim().isNotEmpty;
+    final doc = isUpdate ? collection.doc(entry.id) : collection.doc();
+
+    final normalized = entry.copyWith(
+      id: doc.id,
+      searchKey: EntryModel.buildSearchKey(entry.mainText, entry.subText),
+    );
+
+    final writeFuture = doc.set(
+      normalized.toFirestore(isUpdate: isUpdate),
+      SetOptions(merge: true),
+    );
+
+    try {
+      await writeFuture.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      // Write is queued in Firestore's persistent offline cache and will sync
+      // automatically when connectivity resumes.
+      unawaited(
+        writeFuture.catchError((Object e) {
+          debugPrint('Palabra: deferred saveEntry sync failed: $e');
+        }),
+      );
+    }
   }
 
-  /// Delete an entry by id.
+  /// Delete an entry by id under `users/{uid}/entries`.
   Future<void> deleteEntry(String id) async {
-    await _firestore.collection('entries').doc(id).delete();
+    final collection = _userEntriesCollection();
+    if (collection == null) return;
+
+    final trimmed = id.trim();
+    if (trimmed.isEmpty) return;
+
+    final deleteFuture = collection.doc(trimmed).delete();
+    try {
+      await deleteFuture.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      unawaited(
+        deleteFuture.catchError((Object e) {
+          debugPrint('Palabra: deferred deleteEntry sync failed: $e');
+        }),
+      );
+    }
   }
 }

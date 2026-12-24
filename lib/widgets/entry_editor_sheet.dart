@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/models/entry_model.dart';
+import 'package:palabra/theme/app_motion.dart';
 import 'package:palabra/theme/app_theme.dart';
-import 'package:palabra/widgets/german_char_bar.dart';
+import 'package:palabra/widgets/special_char_bar.dart';
 
-/// Category- and language-aware editor for adding or editing an entry.
+/// Editorial add/edit entry surface.
 ///
-/// Shows a subtle badge indicating which language (Almanca / İngilizce) the
-/// entry is being saved under. `subText` is optional everywhere.
+/// Renders as a centered dialog on desktop and a keyboard-aware bottom sheet
+/// on mobile, with inline German/Spanish character insertion and tag management.
 class EntryEditorSheet extends StatefulWidget {
   final EntryModel? initial;
-  final String language; // 'de' | 'en'
-  final String category; // 'word', 'grammar', 'sentence'
+  final String language; // 'de' | 'en' | 'es'
+  final String category; // 'word' | 'grammar' | 'sentence'
   final Future<void> Function(EntryModel entry) onSave;
 
   const EntryEditorSheet({
@@ -29,23 +31,36 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   final _mainController = TextEditingController();
   final _subController = TextEditingController();
   final _tagController = TextEditingController();
-  final FocusNode _tagFocus = FocusNode();
+  final _mainFocus = FocusNode();
+  final _subFocus = FocusNode();
+  final _tagFocus = FocusNode();
 
+  late String _category;
   final List<String> _tags = <String>[];
   final Set<String> _tagSet = <String>{};
   bool _saving = false;
+  String? _validationError;
 
   TextEditingController? _focusedController;
 
   @override
   void initState() {
     super.initState();
+    _category = widget.initial?.type ?? widget.category;
     if (widget.initial != null) {
       _mainController.text = widget.initial!.mainText;
       _subController.text = widget.initial!.subText;
       _tags.addAll(widget.initial!.tags);
       _tagSet.addAll(widget.initial!.tags);
     }
+    _focusedController = _mainController;
+
+    _mainFocus.addListener(() {
+      if (_mainFocus.hasFocus) _focusedController = _mainController;
+    });
+    _subFocus.addListener(() {
+      if (_subFocus.hasFocus) _focusedController = _subController;
+    });
   }
 
   @override
@@ -53,6 +68,8 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
     _mainController.dispose();
     _subController.dispose();
     _tagController.dispose();
+    _mainFocus.dispose();
+    _subFocus.dispose();
     _tagFocus.dispose();
     super.dispose();
   }
@@ -60,14 +77,8 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   void _addTagFromInput() {
     var tag = _tagController.text.trim();
     if (tag.startsWith('#')) tag = tag.substring(1);
-    tag = tag.toLowerCase().trim();
-    tag = tag.replaceAll(RegExp(r'\s+'), ' ');
-    if (tag.isEmpty || tag.contains('#')) {
-      _tagController.clear();
-      _tagFocus.requestFocus();
-      return;
-    }
-    if (_tagSet.contains(tag)) {
+    tag = tag.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (tag.isEmpty || tag.contains('#') || _tagSet.contains(tag)) {
       _tagController.clear();
       _tagFocus.requestFocus();
       return;
@@ -90,10 +101,8 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   void _commitPendingTag() {
     final raw = _tagController.text.trim();
     if (raw.isEmpty) return;
-    var tag = raw;
-    if (tag.startsWith('#')) tag = tag.substring(1);
-    tag = tag.toLowerCase().trim();
-    tag = tag.replaceAll(RegExp(r'\s+'), ' ');
+    var tag = raw.startsWith('#') ? raw.substring(1) : raw;
+    tag = tag.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
     if (tag.isNotEmpty && !tag.contains('#') && !_tagSet.contains(tag)) {
       _tags.add(tag);
       _tagSet.add(tag);
@@ -102,30 +111,40 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   }
 
   Future<void> _save() async {
+    final s = AppStrings.read(context);
     _commitPendingTag();
     final main = _mainController.text.trim();
     final sub = _subController.text.trim();
+
     if (main.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Bu alanı doldurunuz.')),
-        );
-      }
+      setState(() => _validationError = s.errMainFieldEmpty);
+      _mainFocus.requestFocus();
       return;
     }
-    setState(() => _saving = true);
+
+    setState(() {
+      _saving = true;
+      _validationError = null;
+    });
+
     try {
-      await widget.onSave(EntryModel(
-        id: widget.initial?.id ?? '',
-        language: widget.language,
-        type: widget.category,
-        mainText: main,
-        subText: sub,
-        searchKey: '', // filled by caller
-        tags: _tags,
-        createdAt: widget.initial?.createdAt ?? DateTime.now(),
-      ));
+      await widget.onSave(
+        EntryModel(
+          id: widget.initial?.id ?? '',
+          language: widget.initial?.language ?? widget.language,
+          type: _category,
+          mainText: main,
+          subText: sub,
+          searchKey: EntryModel.buildSearchKey(main, sub),
+          tags: List<String>.unmodifiable(_tags),
+          createdAt: widget.initial?.createdAt ?? DateTime.now(),
+        ),
+      );
       if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _validationError = s.errSaveFailed);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -133,233 +152,383 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
 
   void _insertChar(String ch) {
     final ctrl = _focusedController ?? _mainController;
-    final pos = ctrl.selection.baseOffset;
     final text = ctrl.text;
-    ctrl.text = text.replaceRange(pos, pos, ch);
-    ctrl.selection = TextSelection.collapsed(offset: pos + ch.length);
+    final sel = ctrl.selection;
+    final start = (sel.start < 0 || sel.start > text.length) ? text.length : sel.start;
+    final end = (sel.end < 0 || sel.end > text.length) ? start : sel.end;
+    ctrl.text = text.replaceRange(start, end, ch);
+    ctrl.selection = TextSelection.collapsed(offset: start + ch.length);
   }
-
-  String _mainLabel() {
-    switch (widget.category) {
-      case 'grammar':
-        return 'Konu / Kural Başlığı';
-      case 'sentence':
-        return 'Cümle';
-      default:
-        return 'Kelime';
-    }
-  }
-
-  String _mainHint() {
-    switch (widget.category) {
-      case 'grammar':
-        return 'Örn: Ser ve Estar farkı';
-      case 'sentence':
-        return 'Örn: Ich heiße Nicole.';
-      default:
-        return 'Örn: der Apfel';
-    }
-  }
-
-  String _subLabel() {
-    switch (widget.category) {
-      case 'grammar':
-        return 'Açıklama / Notlar (İsteğe bağlı)';
-      case 'sentence':
-        return 'Türkçe Çevirisi (İsteğe bağlı)';
-      default:
-        return 'Türkçe Anlamı (İsteğe bağlı)';
-    }
-  }
-
-  String _subHint() {
-    switch (widget.category) {
-      case 'grammar':
-        return 'Gramer kuralını kendi kelimelerinizle açıklayın.';
-      case 'sentence':
-        return 'Cümlenin Türkçe karşılığını yazın.';
-      default:
-        return 'Kelimenin Türkçe anlamını yazın.';
-    }
-  }
-
-  bool _mainIsMultiline() => widget.category == 'sentence';
-  bool _subIsMultiline() => widget.category != 'word';
 
   @override
   Widget build(BuildContext context) {
-    final secondary = AppTheme.secondaryTextColor(context);
-    final showGermanBar = widget.language == 'de';
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final isWide = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
+    final effectiveLang = widget.initial?.language ?? widget.language;
+    final showCharBar = SpecialCharBar.supportsLanguage(effectiveLang);
+    final isMainMultiline = _category == 'sentence';
+    final isSubMultiline = _category != 'word';
 
-    return Padding(
-      padding: MediaQuery.of(context).viewInsets,
-      child: SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width > 600 ? 520 : double.infinity,
-            maxHeight: MediaQuery.of(context).size.height * 0.92,
-          ),
-          child: Card(
-            margin: const EdgeInsets.all(16),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+    final card = Container(
+      margin: isWide ? const EdgeInsets.all(24) : EdgeInsets.zero,
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: isWide
+            ? BorderRadius.circular(18)
+            : const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border.all(color: c.border, width: 1),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(22, isWide ? 20 : 12, 22, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!isWide)
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: c.borderStrong,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+
+              // Header
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Text(
+                          widget.initial == null ? s.newEntryTitle : s.editEntryTitle,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: c.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: c.border, width: 1),
+                          ),
+                          child: Text(
+                            s.studyLanguageName(effectiveLang),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.close_rounded, size: 19, color: c.textMuted),
+                    tooltip: s.close,
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 12),
+
+              // Inline category selector (subtle editorial chips)
+              Row(
+                children: [
+                  _CategoryPill(
+                    label: s.categorySingular('word'),
+                    selected: _category == 'word',
+                    onTap: () => setState(() => _category = 'word'),
+                  ),
+                  const SizedBox(width: 8),
+                  _CategoryPill(
+                    label: s.categorySingular('grammar'),
+                    selected: _category == 'grammar',
+                    onTap: () => setState(() => _category = 'grammar'),
+                  ),
+                  const SizedBox(width: 8),
+                  _CategoryPill(
+                    label: s.categorySingular('sentence'),
+                    selected: _category == 'sentence',
+                    onTap: () => setState(() => _category = 'sentence'),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 16),
+              Container(height: 1, color: c.divider),
+              const SizedBox(height: 16),
+
+              // Primary field
+              _FieldLabel(label: s.editorMainLabel(_category)),
+              const SizedBox(height: 7),
+              TextField(
+                controller: _mainController,
+                focusNode: _mainFocus,
+                autofocus: widget.initial == null,
+                onChanged: (_) {
+                  if (_validationError != null) {
+                    setState(() => _validationError = null);
+                  }
+                },
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w500,
+                  color: c.textPrimary,
+                ),
+                maxLines: isMainMultiline ? 4 : 1,
+                minLines: isMainMultiline ? 2 : 1,
+                textInputAction:
+                    isMainMultiline ? TextInputAction.newline : TextInputAction.next,
+                onSubmitted: isMainMultiline ? null : (_) => _subFocus.requestFocus(),
+                decoration: InputDecoration(
+                  hintText: s.editorMainHint(effectiveLang, _category),
+                ),
+              ),
+
+              if (showCharBar) ...[
+                const SizedBox(height: 10),
+                SpecialCharBar(language: effectiveLang, onInsert: _insertChar),
+              ],
+
+              const SizedBox(height: 16),
+
+              // Secondary field
+              _FieldLabel(label: s.editorSubLabel(_category), optional: true),
+              const SizedBox(height: 7),
+              TextField(
+                controller: _subController,
+                focusNode: _subFocus,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  color: c.textPrimary,
+                  height: 1.5,
+                ),
+                maxLines: isSubMultiline ? (_category == 'grammar' ? 9 : 4) : 2,
+                minLines: isSubMultiline ? (_category == 'grammar' ? 4 : 2) : 1,
+                textInputAction: TextInputAction.newline,
+                decoration: InputDecoration(hintText: s.editorSubHint(_category)),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Tags field
+              _FieldLabel(label: s.tagsLabel, optional: true),
+              if (_tags.isNotEmpty) ...[
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (final tag in _tags)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: c.border, width: 1),
+                        ),
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              widget.initial == null ? 'Yeni Ekle' : 'Düzenle',
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.4),
+                              '#$tag',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: c.textPrimary,
+                              ),
                             ),
-                            const SizedBox(height: 4),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: AppTheme.cardCollapsedColor(context),
-                                border: Border.all(
-                                  color: AppTheme.cardBorderCollapsedColor(context),
-                                  width: 1,
-                                ),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    widget.language == 'de' ? Icons.public : Icons.language,
-                                    size: 12,
-                                    color: secondary,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    widget.language == 'de' ? 'Almanca' : 'İngilizce',
-                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: secondary),
-                                  ),
-                                ],
-                              ),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: () => _removeTag(tag),
+                              child: Icon(Icons.close_rounded, size: 13, color: c.textMuted),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: () => Navigator.of(context).pop(),
-                        constraints: const BoxConstraints(),
-                        padding: EdgeInsets.zero,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _mainController,
-                    onTap: () => _focusedController = _mainController,
-                    decoration: InputDecoration(
-                      labelText: _mainLabel(),
-                      hintText: _mainHint(),
-                    ),
-                    maxLines: _mainIsMultiline() ? null : 1,
-                    minLines: _mainIsMultiline() ? 2 : null,
-                    textInputAction: _mainIsMultiline() ? TextInputAction.newline : TextInputAction.next,
-                    onSubmitted: (!_mainIsMultiline()) ? (_) => _focusedController = _subController : null,
-                  ),
-                  if (showGermanBar) ...[
-                    const SizedBox(height: 12),
-                    GermanCharBar(onInsert: _insertChar, visible: true),
                   ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _subController,
-                    onTap: () => _focusedController = _subController,
-                    decoration: InputDecoration(
-                      labelText: _subLabel(),
-                      hintText: _subHint(),
-                    ),
-                    maxLines: _subIsMultiline() ? (widget.category == 'grammar' ? 12 : null) : 1,
-                    minLines: _subIsMultiline() ? (widget.category == 'grammar' ? 5 : 2) : null,
-                    textInputAction: TextInputAction.newline,
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextField(
+                controller: _tagController,
+                focusNode: _tagFocus,
+                style: TextStyle(fontSize: 13.5, color: c.textPrimary),
+                onSubmitted: (_) => _addTagFromInput(),
+                textInputAction: TextInputAction.done,
+                onChanged: (v) {
+                  final last = v.isNotEmpty ? v[v.length - 1] : '';
+                  if (last == ' ' || last == ',' || last == '\n' || last == '+') {
+                    _addTagFromInput();
+                  } else {
+                    setState(() {});
+                  }
+                },
+                decoration: InputDecoration(
+                  hintText: s.tagsInputHint,
+                  suffixIcon: _tagController.text.trim().isNotEmpty && !_saving
+                      ? IconButton(
+                          onPressed: _addTagFromInput,
+                          icon: Icon(Icons.add_rounded, size: 18, color: c.accent),
+                          tooltip: s.addTagTooltip,
+                        )
+                      : null,
+                ),
+              ),
+
+              if (_validationError != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _validationError!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: c.destructive,
                   ),
-                  const SizedBox(height: 16),
-                  const Text('Etiketler', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final tag in _tags)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppTheme.cardCollapsedColor(context),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('#$tag', style: TextStyle(fontSize: 11.5, color: secondary)),
-                              const SizedBox(width: 6),
-                              GestureDetector(
-                                onTap: () => _removeTag(tag),
-                                child: const Icon(Icons.close, size: 14, color: Color(0xFF71717A)),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
+                ),
+              ],
+
+              const SizedBox(height: 20),
+
+              // Footer buttons
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                    child: Text(s.editorCancel),
                   ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _tagController,
-                    focusNode: _tagFocus,
-                    onSubmitted: (_) => _addTagFromInput(),
-                    textInputAction: TextInputAction.none,
-                    onChanged: (v) {
-                      final last = v.isNotEmpty ? v[v.length - 1] : '';
-                      if (last == ' ' || last == ',' || last == '\n' || last == '+') {
-                        _addTagFromInput();
-                      } else {
-                        setState(() {});
-                      }
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Etiket ekle (boşluk, virgül, enter veya +)',
-                      suffixIcon: _tagController.text.isNotEmpty && !_saving
-                          ? GestureDetector(
-                              onTap: _addTagFromInput,
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: const Icon(Icons.add, size: 18, color: Color(0xFF18181B)),
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      if (widget.initial != null)
-                        TextButton(
-                          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                          child: const Text('İptal'),
-                        ),
-                      const Spacer(),
-                      FilledButton(
-                        onPressed: _saving ? null : _save,
-                        child: _saving
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('Kaydet'),
-                      ),
-                    ],
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: _saving ? null : _save,
+                    child: _saving
+                        ? SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: c.accentOnSolid,
+                            ),
+                          )
+                        : Text(widget.initial == null ? s.save : s.update),
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Center(
+        heightFactor: isWide ? null : 1.0,
+        child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isWide ? 540 : double.infinity,
+              maxHeight: MediaQuery.of(context).size.height * 0.92,
             ),
+            child: Material(
+              color: Colors.transparent,
+              child: card,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  final String label;
+  final bool optional;
+
+  const _FieldLabel({required this.label, this.optional = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.textSecondary,
+          ),
+        ),
+        if (optional) ...[
+          const SizedBox(width: 6),
+          Text(
+            s.optionalLabel,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w400,
+              color: c.textMuted,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _CategoryPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _CategoryPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+        decoration: BoxDecoration(
+          color: selected
+              ? c.accentSoft
+              : (hovered ? c.surfaceHover : c.surfaceSubtle),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: selected
+                ? c.accent.withValues(alpha: 0.4)
+                : (hovered ? c.borderStrong : c.border),
+            width: 1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? c.accent : c.textSecondary,
           ),
         ),
       ),

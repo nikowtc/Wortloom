@@ -1,87 +1,123 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/providers/app_provider.dart';
+import 'package:palabra/theme/app_motion.dart';
 import 'package:palabra/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
-/// Compact day-stepper pill (height 38) matching the card surface & 1px border.
+/// Compact editorial day stepper (`< All days >`, `< Today >`, `< Yesterday >`).
 ///
-/// Left `<` steps back one day, center toggles today / clears, right `>`
-/// steps forward one day (muted when no filter is active).
+/// Stepping left activates today or moves back one day; tapping the center
+/// label toggles today / clears the date filter; stepping right advances one
+/// day up to clearing the filter.
 class QuickDayStepper extends StatelessWidget {
-  const QuickDayStepper({super.key});
+  final bool compact;
+  final double? height;
+
+  const QuickDayStepper({
+    super.key,
+    this.compact = false,
+    this.height,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<AppProvider>(
-      builder: (context, provider, child) {
-        final mode = provider.dateFilterMode;
-        final primary = provider.primaryDate;
-        final today = DateTime.now();
-        final todayNorm = DateTime(today.year, today.month, today.day);
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+
+    return Selector<AppProvider, ({DateFilterMode mode, DateTime? primary})>(
+      selector: (_, p) => (mode: p.dateFilterMode, primary: p.primaryDate),
+      builder: (context, state, _) {
+        final provider = appProviderOf(context);
+        final mode = state.mode;
+        final primary = state.primary;
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
 
         String label;
         if (mode == DateFilterMode.none) {
-          label = 'Tümü';
-        } else if (primary != null && _isSameDay(primary, todayNorm)) {
-          label = 'Bugün';
-        } else if (primary != null && _isSameDay(primary, todayNorm.subtract(const Duration(days: 1)))) {
-          label = 'Dün';
+          label = s.allDays;
+        } else if (primary != null && _isSameDay(primary, today)) {
+          label = s.today;
+        } else if (primary != null &&
+            _isSameDay(primary, today.subtract(const Duration(days: 1)))) {
+          label = s.yesterday;
         } else if (primary != null) {
-          label = DateFormat('d MMM', 'tr_TR').format(primary);
+          label = s.formatShortDate(primary);
         } else {
-          label = 'Tümü';
+          label = s.allDays;
         }
 
         final active = mode != DateFilterMode.none;
-        final surface = AppTheme.cardCollapsedColor(context);
-        final border = AppTheme.cardBorderCollapsedColor(context);
-        final text = AppTheme.primaryTextColor(context);
-        final muted = AppTheme.mutedTextColor(context);
+        final effectiveHeight = height ?? (compact ? 36.0 : 32.0);
+        final btnSize = effectiveHeight - 4.0;
 
-        return Container(
-          height: 38,
+        return AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          height: effectiveHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 2),
           decoration: BoxDecoration(
-            color: surface,
-            border: Border.all(color: border, width: 1),
-            borderRadius: BorderRadius.circular(10),
+            color: active ? c.accentSoft : c.surface,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: active ? c.accent.withValues(alpha: 0.35) : c.border,
+              width: 1,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _StepIcon(
-                icon: Icons.chevron_left,
+              _StepButton(
+                icon: Icons.chevron_left_rounded,
+                tooltip: s.previousDay,
                 onTap: provider.stepDayPrevious,
-                muted: !active,
-                text: text,
-                mutedColor: muted,
+                disabled: false,
+                size: btnSize,
+                activeColor: active ? c.accent : c.textSecondary,
+                disabledColor: c.textMuted.withValues(alpha: 0.35),
               ),
-              const SizedBox(width: 2),
-              GestureDetector(
-                onTap: provider.toggleTodayFilter,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: active ? AppTheme.activeNavColor(context) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: active ? AppTheme.activeNavTextColor(context) : text,
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: provider.toggleTodayFilter,
+                  borderRadius: BorderRadius.circular(7),
+                  child: Container(
+                    height: btnSize,
+                    alignment: Alignment.center,
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 8),
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.fast,
+                      switchInCurve: AppMotion.curve,
+                      switchOutCurve: AppMotion.exitCurve,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: child,
+                      ),
+                      child: Text(
+                        label,
+                        key: ValueKey<String>(label),
+                        style: TextStyle(
+                          fontSize: compact ? 12 : 12.5,
+                          fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                          letterSpacing: -0.1,
+                          color: active ? c.accent : c.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 2),
-              _StepIcon(
-                icon: Icons.chevron_right,
+              _StepButton(
+                icon: Icons.chevron_right_rounded,
+                tooltip: s.nextDay,
                 onTap: active ? provider.stepDayNext : null,
-                muted: !active,
-                text: text,
-                mutedColor: muted,
+                disabled: !active,
+                size: btnSize,
+                activeColor: active ? c.accent : c.textSecondary,
+                disabledColor: c.textMuted.withValues(alpha: 0.3),
               ),
             ],
           ),
@@ -94,34 +130,42 @@ class QuickDayStepper extends StatelessWidget {
       a.year == b.year && a.month == b.month && a.day == b.day;
 }
 
-class _StepIcon extends StatelessWidget {
+class _StepButton extends StatelessWidget {
   final IconData icon;
+  final String tooltip;
   final VoidCallback? onTap;
-  final bool muted;
-  final Color text;
-  final Color mutedColor;
+  final bool disabled;
+  final double size;
+  final Color activeColor;
+  final Color disabledColor;
 
-  const _StepIcon({
+  const _StepButton({
     required this.icon,
+    required this.tooltip,
     required this.onTap,
-    required this.muted,
-    required this.text,
-    required this.mutedColor,
+    required this.disabled,
+    required this.size,
+    required this.activeColor,
+    required this.disabledColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(7),
-          child: Icon(
-            icon,
-            size: 16,
-            color: muted ? mutedColor.withValues(alpha: 0.45) : text,
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          onTap: onTap,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              icon,
+              size: 16,
+              color: disabled ? disabledColor : activeColor,
+            ),
           ),
         ),
       ),

@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:palabra/utils/text_normalizer.dart';
 
 /// A single notebook entry: word, grammar rule, or example sentence.
-/// Bilingual: German ('de') or English ('en').
+/// Trilingual study notebook: German ('de'), English ('en'), or Spanish ('es').
 class EntryModel {
+  static const List<String> supportedLanguages = ['de', 'en', 'es'];
+
   final String id;
-  final String language; // 'de' | 'en' (defaults to 'de' for legacy docs)
-  final String type; // 'word', 'grammar', 'sentence'
+  final String language; // 'de' | 'en' | 'es' (defaults to 'de' for legacy docs)
+  final String type; // 'word' | 'grammar' | 'sentence'
   final String mainText;
   final String subText;
   final String searchKey;
@@ -25,39 +27,106 @@ class EntryModel {
     required this.createdAt,
   });
 
-  /// Builds the searchKey used for accent/umlaut-insensitive matching.
+  /// Builds the normalized searchKey used for accent/umlaut-insensitive matching.
   static String buildSearchKey(String mainText, String subText) {
-    return '${TextNormalizer.normalize(mainText)} ${TextNormalizer.normalize(subText)}';
+    final mainNorm = TextNormalizer.normalize(mainText).trim();
+    final subNorm = TextNormalizer.normalize(subText).trim();
+    if (subNorm.isEmpty) return mainNorm;
+    return '$mainNorm $subNorm';
+  }
+
+  static String sanitizeLanguage(dynamic raw) {
+    if (raw is String && supportedLanguages.contains(raw)) return raw;
+    return 'de';
+  }
+
+  static String _sanitizeType(dynamic raw) {
+    if (raw is String && (raw == 'word' || raw == 'grammar' || raw == 'sentence')) {
+      return raw;
+    }
+    return 'word';
+  }
+
+  static List<String> _sanitizeTags(dynamic raw) {
+    if (raw is! Iterable) return const <String>[];
+    final result = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item == null) continue;
+      final tag = item.toString().trim();
+      if (tag.isNotEmpty && seen.add(tag)) {
+        result.add(tag);
+      }
+    }
+    return List<String>.unmodifiable(result);
+  }
+
+  static DateTime _parseCreatedAt(dynamic raw) {
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    if (raw is String) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return parsed;
+    }
+    return DateTime.now();
   }
 
   factory EntryModel.fromFirestore(String id, Map<String, dynamic> data) {
+    final main = data['mainText'] is String ? data['mainText'] as String : '';
+    final sub = data['subText'] is String ? data['subText'] as String : '';
+    final rawSearchKey = data['searchKey'];
+    final searchKey = (rawSearchKey is String && rawSearchKey.isNotEmpty)
+        ? TextNormalizer.normalize(rawSearchKey)
+        : buildSearchKey(main, sub);
+
     return EntryModel(
       id: id,
-      language: (data['language'] as String? ?? 'de'),
-      type: (data['type'] as String? ?? 'word'),
-      mainText: (data['mainText'] as String? ?? ''),
-      subText: (data['subText'] as String? ?? ''),
-      searchKey: (data['searchKey'] as String? ??
-          buildSearchKey(
-            data['mainText'] as String? ?? '',
-            data['subText'] as String? ?? '',
-          )),
-      tags: (data['tags'] as List<dynamic>? ?? <dynamic>[])
-          .cast<String>()
-          .toList(),
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      language: sanitizeLanguage(data['language']),
+      type: _sanitizeType(data['type']),
+      mainText: main,
+      subText: sub,
+      searchKey: searchKey,
+      tags: _sanitizeTags(data['tags']),
+      createdAt: _parseCreatedAt(data['createdAt']),
     );
   }
 
-  Map<String, dynamic> toFirestore() {
-    return {
-      'language': language,
-      'type': type,
+  factory EntryModel.fromJson(Map<String, dynamic> json) {
+    final id = json['id'] is String ? json['id'] as String : '';
+    return EntryModel.fromFirestore(id, json);
+  }
+
+  /// Serializes to Firestore map.
+  ///
+  /// When [isUpdate] is true, `createdAt` is intentionally omitted so merging
+  /// an edit never overwrites the original creation timestamp.
+  Map<String, dynamic> toFirestore({bool isUpdate = false}) {
+    final map = <String, dynamic>{
+      'language': sanitizeLanguage(language),
+      'type': _sanitizeType(type),
       'mainText': mainText,
       'subText': subText,
-      'searchKey': searchKey,
+      'searchKey': searchKey.isNotEmpty ? searchKey : buildSearchKey(mainText, subText),
       'tags': tags,
-      'createdAt': FieldValue.serverTimestamp(),
+    };
+    if (!isUpdate) {
+      map['createdAt'] = FieldValue.serverTimestamp();
+    }
+    return map;
+  }
+
+  /// Serializes to local JSON map for offline Guest mode persistence.
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'language': sanitizeLanguage(language),
+      'type': _sanitizeType(type),
+      'mainText': mainText,
+      'subText': subText,
+      'searchKey': searchKey.isNotEmpty ? searchKey : buildSearchKey(mainText, subText),
+      'tags': tags,
+      'createdAt': createdAt.millisecondsSinceEpoch,
     };
   }
 
@@ -83,27 +152,14 @@ class EntryModel {
     );
   }
 
-  String get languageLabel => language == 'de' ? 'Almanca' : 'İngilizce';
-
-  String get typeLabel {
-    switch (type) {
-      case 'grammar':
-        return 'Gramer';
-      case 'sentence':
-        return 'Cümleler';
-      default:
-        return 'Kelimeler';
-    }
-  }
-
   IconData get typeIcon {
     switch (type) {
       case 'grammar':
-        return Icons.description_outlined;
+        return Icons.menu_book_outlined;
       case 'sentence':
         return Icons.format_quote_outlined;
       default:
-        return Icons.label_outlined;
+        return Icons.bookmark_border_rounded;
     }
   }
 }

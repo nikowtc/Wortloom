@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/models/entry_model.dart';
+import 'package:palabra/theme/app_motion.dart';
 import 'package:palabra/theme/app_theme.dart';
 
-/// Silky single-render accordion card.
+/// Editorial paper card with open-by-default reading hierarchy.
 ///
-/// Uses strict conditional rendering (`if (!_expanded) ... else ...`) inside
-/// an `AnimatedSize` (200ms, easeOutCubic) so text never duplicates.
+/// Displays the entry's main heading alongside its translation or notes right
+/// below, slim single-line compact tag pills, and subtle desktop hover lift
+/// + surface emphasis without heavy drop shadows.
 class EntryCard extends StatefulWidget {
   final EntryModel entry;
+  final bool isDesktop;
+  final Set<String> activeTags;
+  final void Function(String tag) onTagTap;
   final VoidCallback onCopy;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -16,6 +21,9 @@ class EntryCard extends StatefulWidget {
   const EntryCard({
     super.key,
     required this.entry,
+    required this.isDesktop,
+    required this.activeTags,
+    required this.onTagTap,
     required this.onCopy,
     required this.onEdit,
     required this.onDelete,
@@ -27,181 +35,460 @@ class EntryCard extends StatefulWidget {
 
 class _EntryCardState extends State<EntryCard> {
   bool _expanded = false;
-  bool _hovered = false;
-  bool _pressed = false;
 
-  String _dateBadge() {
-    final now = DateTime.now();
-    final entryDate = widget.entry.createdAt;
-    final today = DateTime(now.year, now.month, now.day);
-    final entryDay = DateTime(entryDate.year, entryDate.month, entryDate.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-
-    if (entryDay == today) return 'Bugün';
-    if (entryDay == yesterday) return 'Dün';
-    return DateFormat('d MMM', 'tr_TR').format(entryDate);
+  bool get _hasLongBody {
+    if (widget.isDesktop) {
+      final isGrammar = widget.entry.type == 'grammar';
+      return widget.entry.subText.length > (isGrammar ? 145 : 100) ||
+          widget.entry.subText.split('\n').length > (isGrammar ? 3 : 2);
+    }
+    return widget.entry.subText.length > 180 ||
+        widget.entry.subText.split('\n').length > 4;
   }
 
   @override
   Widget build(BuildContext context) {
-    final expanded = _expanded || _hovered;
-    final bg = expanded ? AppTheme.cardExpandedColor(context) : AppTheme.cardCollapsedColor(context);
-    final muted = AppTheme.mutedTextColor(context);
-    final secondary = AppTheme.secondaryTextColor(context);
-    final primary = AppTheme.primaryTextColor(context);
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final e = widget.entry;
+    final isSentence = e.type == 'sentence';
+    final isGrammar = e.type == 'grammar';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
+    if (widget.isDesktop) {
+      return HoverInteractive(
         onTap: () => setState(() => _expanded = !_expanded),
-        child: AnimatedScale(
-          scale: _pressed ? 0.985 : 1.0,
-          duration: const Duration(milliseconds: 100),
-          curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+        hoverLift: 1.5,
+        builder: (context, hovered, _) {
+          final showActions = hovered || _expanded;
+          final isElevated = hovered;
+
+          return AnimatedContainer(
+            duration: AppMotion.fast,
+            curve: AppMotion.curve,
             decoration: BoxDecoration(
-              color: bg,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.5),
-              borderRadius: BorderRadius.circular(10),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.10),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+              color: isElevated ? c.surfaceHover : c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: (isElevated || _expanded) ? c.borderStrong : c.border,
+                width: 1,
+              ),
+              boxShadow: isElevated
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.045),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      // Top section: heading + date on row 1, translation/notes right below
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (isGrammar)
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  margin: const EdgeInsets.only(top: 7.5, right: 7),
+                                  decoration: BoxDecoration(
+                                    color: c.accent.withValues(alpha: 0.8),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  e.mainText,
+                                  maxLines: _expanded ? null : 2,
+                                  overflow: _expanded
+                                      ? TextOverflow.visible
+                                      : TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: isSentence ? 15.5 : 16.5,
+                                    fontWeight: isSentence
+                                        ? FontWeight.w500
+                                        : FontWeight.w600,
+                                    fontStyle: isSentence
+                                        ? FontStyle.italic
+                                        : FontStyle.normal,
+                                    color: c.textPrimary,
+                                    letterSpacing: isSentence ? -0.1 : -0.3,
+                                    height: 1.32,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              AnimatedOpacity(
+                                opacity: showActions ? 0.0 : 1.0,
+                                duration: AppMotion.fast,
+                                curve: AppMotion.curve,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 2.5),
+                                  child: Text(
+                                    s.formatRelativeDate(e.createdAt),
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: c.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (e.subText.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            AnimatedSize(
+                              duration: AppMotion.normal,
+                              curve: AppMotion.curve,
+                              alignment: Alignment.topLeft,
+                              child: Text(
+                                e.subText,
+                                maxLines: _expanded ? null : (isGrammar ? 3 : 2),
+                                overflow: _expanded
+                                    ? TextOverflow.visible
+                                    : TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.8,
+                                  fontWeight: FontWeight.w400,
+                                  color: c.textSecondary,
+                                  height: 1.48,
+                                ),
+                              ),
+                            ),
+                            if (_hasLongBody) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _expanded ? s.showLess : s.readMore,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.accent,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+
+                      // Bottom single-line compact tag strip (only when tags exist)
+                      if (e.tags.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            physics: const ClampingScrollPhysics(),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < e.tags.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: 5),
+                                  _CardTagChip(
+                                    tag: e.tags[i],
+                                    selected: widget.activeTags.contains(e.tags[i]),
+                                    isDesktop: true,
+                                    onTap: () => widget.onTagTap(e.tags[i]),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+
+                // Elegant top-right hover action bar (copy / edit / delete)
+                Positioned(
+                  top: 9,
+                  right: 10,
+                  child: AnimatedOpacity(
+                    opacity: showActions ? 1.0 : 0.0,
+                    duration: AppMotion.fast,
+                    curve: AppMotion.curve,
+                    child: IgnorePointer(
+                      ignoring: !showActions,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isElevated ? c.surfaceHover : c.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: c.border.withValues(alpha: 0.85),
+                            width: 0.9,
+                          ),
+                        ),
+                        child: _CardActionRow(
+                          onCopy: widget.onCopy,
+                          onEdit: widget.onEdit,
+                          onDelete: widget.onDelete,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!_expanded)
-                    _CollapsedRow(
-                      entry: widget.entry,
-                      dateBadge: _dateBadge(),
-                      muted: muted,
-                      secondary: secondary,
-                      primary: primary,
-                    )
-                  else
-                    _ExpandedRow(
-                      entry: widget.entry,
-                      dateBadge: _dateBadge(),
-                      muted: muted,
-                      secondary: secondary,
-                      primary: primary,
+          );
+        },
+      );
+    }
+
+    // Mobile layout — preserved intact.
+    return HoverInteractive(
+      onTap: () => setState(() => _expanded = !_expanded),
+      hoverLift: 0.0,
+      builder: (context, hovered, _) {
+        return AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _expanded ? c.borderStrong : c.border,
+              width: 1,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(17, 14, 17, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Top metadata bar: quiet date + mobile menu
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (isGrammar) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        margin: const EdgeInsets.only(right: 7),
+                        decoration: BoxDecoration(
+                          color: c.accent.withValues(alpha: 0.75),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                    Text(
+                      s.formatRelativeDate(e.createdAt),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.textMuted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const Spacer(),
+                    _MobileCardMenu(
                       onCopy: widget.onCopy,
                       onEdit: widget.onEdit,
                       onDelete: widget.onDelete,
                     ),
+                  ],
+                ),
+
+                const SizedBox(height: 7),
+
+                // Main word / grammar heading / sentence
+                Text(
+                  e.mainText,
+                  style: TextStyle(
+                    fontSize: isSentence ? 15.5 : 17,
+                    fontWeight: isSentence ? FontWeight.w500 : FontWeight.w600,
+                    fontStyle: isSentence ? FontStyle.italic : FontStyle.normal,
+                    color: c.textPrimary,
+                    letterSpacing: isSentence ? -0.1 : -0.35,
+                    height: 1.36,
+                  ),
+                ),
+
+                // Translation / explanation right below with editorial line-height
+                if (e.subText.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  AnimatedSize(
+                    duration: AppMotion.normal,
+                    curve: AppMotion.curve,
+                    alignment: Alignment.topLeft,
+                    child: Text(
+                      e.subText,
+                      maxLines: _expanded ? null : (isGrammar ? 5 : 4),
+                      overflow:
+                          _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: c.textSecondary,
+                        height: 1.55,
+                      ),
+                    ),
+                  ),
+                  if (_hasLongBody) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      _expanded ? s.showLess : s.readMore,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: c.accent,
+                      ),
+                    ),
+                  ],
                 ],
-              ),
+
+                // Compact single-line pill tag chips
+                if (e.tags.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 4.5,
+                    runSpacing: 4.5,
+                    children: [
+                      for (final tag in e.tags)
+                        _CardTagChip(
+                          tag: tag,
+                          selected: widget.activeTags.contains(tag),
+                          isDesktop: false,
+                          onTap: () => widget.onTagTap(tag),
+                        ),
+                    ],
+                  ),
+                ],
+
+                // Mobile quick action strip when card is tapped
+                AnimatedSize(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.curve,
+                  alignment: Alignment.topCenter,
+                  child: _expanded
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 11),
+                            Container(height: 1, color: c.divider),
+                            const SizedBox(height: 7),
+                            Row(
+                              children: [
+                                _TextActionButton(
+                                  icon: Icons.copy_rounded,
+                                  label: s.copy,
+                                  color: c.textSecondary,
+                                  onTap: widget.onCopy,
+                                ),
+                                const SizedBox(width: 14),
+                                _TextActionButton(
+                                  icon: Icons.edit_outlined,
+                                  label: s.edit,
+                                  color: c.textSecondary,
+                                  onTap: widget.onEdit,
+                                ),
+                                const Spacer(),
+                                _TextActionButton(
+                                  icon: Icons.delete_outline_rounded,
+                                  label: s.delete,
+                                  color: c.destructive,
+                                  onTap: widget.onDelete,
+                                ),
+                              ],
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+class _CardTagChip extends StatelessWidget {
+  final String tag;
+  final bool selected;
+  final bool isDesktop;
+  final VoidCallback onTap;
+
+  const _CardTagChip({
+    required this.tag,
+    required this.selected,
+    required this.isDesktop,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        padding: isDesktop
+            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5)
+            : const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: selected
+              ? c.accentSoft
+              : (hovered ? c.surfaceSubtle : c.canvas),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? c.accent.withValues(alpha: 0.4)
+                : (hovered ? c.borderStrong : c.border),
+            width: 0.85,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '#$tag',
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: isDesktop ? 11.5 : 10.5,
+                height: 1.2,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? c.accent : c.textMuted,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Collapsed single row: mainText + optional " — subText", muted date, chevron.
-/// Zero hashtags and zero action icons when collapsed.
-class _CollapsedRow extends StatelessWidget {
-  final EntryModel entry;
-  final String dateBadge;
-  final Color muted;
-  final Color secondary;
-  final Color primary;
-
-  const _CollapsedRow({
-    required this.entry,
-    required this.dateBadge,
-    required this.muted,
-    required this.secondary,
-    required this.primary,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: entry.mainText,
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: primary, height: 1.2),
-                  ),
-                  if (entry.subText.isNotEmpty)
-                    TextSpan(
-                      text: '  —  ${entry.subText}',
-                      style: TextStyle(fontSize: 13.5, color: secondary, height: 1.2),
-                    ),
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              softWrap: false,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            dateBadge,
-            style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(width: 8),
-          AnimatedRotation(
-            turns: _expandedTurns,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            child: const Icon(Icons.chevron_right, size: 16, color: Color(0xFF71717A)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // Access the parent state's expanded flag via inherited lookup is not
-  // possible here; we pass turns through a constructor instead. Keeping this
-  // simple by computing locally is not feasible, so the turns value is injected
-  // by the parent widget below. We use a default of 0 here but the real value
-  // is set via a closure in EntryCard. To keep single-file simplicity we pass
-  // it through: see _ExpandedRow below uses turns 0.5.
-  double get _expandedTurns => 0.0;
-}
-
-/// Expanded row: full mainText, full subText, hashtag pills, icon actions.
-class _ExpandedRow extends StatelessWidget {
-  final EntryModel entry;
-  final String dateBadge;
-  final Color muted;
-  final Color secondary;
-  final Color primary;
+class _CardActionRow extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
-  const _ExpandedRow({
-    required this.entry,
-    required this.dateBadge,
-    required this.muted,
-    required this.secondary,
-    required this.primary,
+  const _CardActionRow({
     required this.onCopy,
     required this.onEdit,
     required this.onDelete,
@@ -209,99 +496,177 @@ class _ExpandedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  entry.mainText,
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: primary, height: 1.4),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    dateBadge,
-                    style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 6),
-                  AnimatedRotation(
-                    turns: 0.5,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    child: const Icon(Icons.chevron_right, size: 16, color: Color(0xFF71717A)),
-                  ),
-                ],
-              ),
-            ],
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _IconAction(
+          icon: Icons.copy_rounded,
+          tooltip: s.copy,
+          color: c.textMuted,
+          onTap: onCopy,
+        ),
+        const SizedBox(width: 2),
+        _IconAction(
+          icon: Icons.edit_outlined,
+          tooltip: s.edit,
+          color: c.textMuted,
+          onTap: onEdit,
+        ),
+        const SizedBox(width: 2),
+        _IconAction(
+          icon: Icons.delete_outline_rounded,
+          tooltip: s.delete,
+          color: c.destructive.withValues(alpha: 0.85),
+          onTap: onDelete,
+        ),
+      ],
+    );
+  }
+}
+
+class _IconAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _IconAction({
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: HoverInteractive(
+        onTap: onTap,
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          padding: const EdgeInsets.all(4.5),
+          decoration: BoxDecoration(
+            color: hovered ? c.surfaceSubtle : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
           ),
-          if (entry.subText.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              entry.subText,
-              style: TextStyle(fontSize: 14, color: secondary, height: 1.5),
-            ),
-          ],
-          if (entry.tags.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+          child: Icon(icon, size: 15, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileCardMenu extends StatelessWidget {
+  final VoidCallback onCopy;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  const _MobileCardMenu({
+    required this.onCopy,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    return SizedBox(
+      width: 28,
+      height: 24,
+      child: PopupMenuButton<String>(
+        padding: EdgeInsets.zero,
+        iconSize: 18,
+        icon: Icon(Icons.more_horiz_rounded, color: c.textMuted),
+        onSelected: (value) {
+          switch (value) {
+            case 'copy':
+              onCopy();
+              break;
+            case 'edit':
+              onEdit();
+              break;
+            case 'delete':
+              onDelete();
+              break;
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: 'copy',
+            child: Row(
               children: [
-                for (final tag in entry.tags)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppTheme.cardCollapsedColor(context),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '#$tag',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppTheme.secondaryTextColor(context),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
+                Icon(Icons.copy_rounded, size: 16, color: c.textSecondary),
+                const SizedBox(width: 10),
+                Text(s.copy, style: TextStyle(fontSize: 13.5, color: c.textPrimary)),
               ],
             ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Spacer(),
-              _iconButton(Icons.copy, 'Kopyala', onCopy),
-              const SizedBox(width: 8),
-              _iconButton(Icons.edit, 'Düzenle', onEdit),
-              const SizedBox(width: 8),
-              _iconButton(Icons.delete_outline, 'Sil', onDelete, isDestructive: true),
-            ],
+          ),
+          PopupMenuItem(
+            value: 'edit',
+            child: Row(
+              children: [
+                Icon(Icons.edit_outlined, size: 16, color: c.textSecondary),
+                const SizedBox(width: 10),
+                Text(s.edit, style: TextStyle(fontSize: 13.5, color: c.textPrimary)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: 'delete',
+            child: Row(
+              children: [
+                Icon(Icons.delete_outline_rounded, size: 16, color: c.destructive),
+                const SizedBox(width: 10),
+                Text(s.delete, style: TextStyle(fontSize: 13.5, color: c.destructive)),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _iconButton(IconData icon, String tooltip, VoidCallback onPressed, {bool isDestructive = false}) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: onPressed,
-        child: Container(
-          padding: const EdgeInsets.all(7),
-          child: Icon(icon, size: 16, color: isDestructive ? AppTheme.destructiveColor() : muted),
+class _TextActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _TextActionButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

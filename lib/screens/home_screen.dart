@@ -1,24 +1,18 @@
-import 'dart:async';
-
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/date_symbol_data_local.dart';
-import 'package:intl/intl.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/models/entry_model.dart';
 import 'package:palabra/providers/app_provider.dart';
+import 'package:palabra/services/firebase_service.dart';
+import 'package:palabra/theme/app_motion.dart';
 import 'package:palabra/theme/app_theme.dart';
 import 'package:palabra/widgets/date_filter_dialog.dart';
 import 'package:palabra/widgets/entry_card.dart';
 import 'package:palabra/widgets/entry_editor_sheet.dart';
 import 'package:palabra/widgets/quick_day_stepper.dart';
-import 'package:palabra/widgets/animations/animated_pill_tabs.dart';
-import 'package:palabra/widgets/animations/smooth_tab_switcher.dart';
-import 'package:palabra/widgets/animations/staggered_list_item.dart';
+import 'package:palabra/widgets/stats_popover.dart';
 import 'package:provider/provider.dart';
-
-const _kDesktopBreakpoint = 720.0;
-const _kSidebarWidth = 230.0;
-const _kMaxContentWidth = 680.0;
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -29,13 +23,6 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
-  bool _mobileSearchExpanded = false;
-
-  @override
-  void initState() {
-    super.initState();
-    initializeDateFormatting('tr_TR', null);
-  }
 
   @override
   void dispose() {
@@ -43,228 +30,574 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  bool get _isDesktop => MediaQuery.of(context).size.width >= _kDesktopBreakpoint;
+  bool _isDesktop(BuildContext context) =>
+      MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
 
   void _openEditor({EntryModel? entry}) {
     final provider = appProviderOf(context);
-    if (_isDesktop) {
-      showDialog(
+    final isDesktop = _isDesktop(context);
+
+    final editor = EntryEditorSheet(
+      initial: entry,
+      language: entry?.language ?? provider.language,
+      category: entry?.type ?? provider.activeType,
+      onSave: _saveEntry,
+    );
+
+    if (isDesktop) {
+      showPalabraDialog<void>(
         context: context,
         barrierDismissible: true,
-        builder: (_) => EntryEditorSheet(
-          initial: entry,
-          language: provider.language,
-          category: entry?.type ?? provider.activeType,
-          onSave: (e) => _saveEntry(e),
-        ),
+        builder: (_) => editor,
       );
     } else {
-      showModalBottomSheet(
+      showPalabraSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (_) => EntryEditorSheet(
-          initial: entry,
-          language: provider.language,
-          category: entry?.type ?? provider.activeType,
-          onSave: (e) => _saveEntry(e),
-        ),
+        builder: (_) => editor,
       );
     }
   }
 
   Future<void> _saveEntry(EntryModel entry) async {
     final provider = appProviderOf(context);
-    final now = DateTime.now();
+    final s = AppStrings.read(context);
+    final isNew = entry.id.isEmpty;
     final toSave = entry.copyWith(
       searchKey: EntryModel.buildSearchKey(entry.mainText, entry.subText),
-      createdAt: entry.id.isEmpty ? now : entry.createdAt,
+      createdAt: isNew ? DateTime.now() : entry.createdAt,
     );
+
     await provider.saveEntry(toSave);
+
+    // If user created a new entry in a different category inside the editor,
+    // switch smoothly so the newly added item is immediately visible.
+    if (isNew && provider.activeType != toSave.type) {
+      provider.setType(toSave.type);
+    }
+
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Kaydedildi'), duration: Duration(seconds: 1)),
+        SnackBar(
+          content: Text(isNew ? s.entryAdded : s.entryUpdated),
+          duration: const Duration(milliseconds: 1400),
+        ),
       );
     }
   }
 
-  Future<void> _copyText(String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
+  Future<void> _copyText(EntryModel entry) async {
+    final s = AppStrings.read(context);
+    final payload = entry.subText.isNotEmpty
+        ? '${entry.mainText} — ${entry.subText}'
+        : entry.mainText;
+    await Clipboard.setData(ClipboardData(text: payload));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Kopyalandı'), duration: Duration(seconds: 1)),
+        SnackBar(
+          content: Text(s.copiedToClipboard),
+          duration: const Duration(milliseconds: 1200),
+        ),
       );
     }
   }
 
   Future<void> _confirmDelete(EntryModel entry) async {
-    final confirmed = await showDialog<bool>(
+    final c = PalabraColors.of(context);
+    final s = AppStrings.read(context);
+    final confirmed = await showPalabraDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppTheme.cardCollapsedColor(context),
-        title: const Text('Silmek istediğinize emin misin?'),
-        content: Text('"${entry.mainText}" kalıcı olarak silinecek.'),
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          s.deleteDialogTitle,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: c.textPrimary,
+          ),
+        ),
+        content: Text(
+          s.deleteDialogBody(entry.mainText),
+          style: TextStyle(fontSize: 14, color: c.textSecondary, height: 1.5),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('İptal'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.destructiveColor(),
+              backgroundColor: c.destructive,
               foregroundColor: Colors.white,
             ),
-            child: const Text('Sil'),
+            child: Text(s.delete),
           ),
         ],
       ),
     );
+
     if (confirmed == true && mounted) {
-      await appProviderOf(context).deleteEntry(entry.id);
+      try {
+        await appProviderOf(context).deleteEntry(entry.id);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(s.entryDeleted),
+              duration: const Duration(milliseconds: 1200),
+            ),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(s.deleteError)),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _confirmSignOut() async {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.read(context);
+    final isGuest = appProviderOf(context).isGuest;
+
+    final confirmed = await showPalabraDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          isGuest ? s.exitGuestDialogTitle : s.signOutDialogTitle,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: c.textPrimary,
+          ),
+        ),
+        content: Text(
+          isGuest ? s.exitGuestDialogBody : s.signOutDialogBody,
+          style: TextStyle(fontSize: 14, color: c.textSecondary, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: c.destructive,
+              foregroundColor: Colors.white,
+            ),
+            child: Text(isGuest ? s.exitGuestConfirm : s.signOutConfirm),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      try {
+        await appProviderOf(context).signOut();
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(s.signOutError)),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    final provider = appProviderOf(context);
+    if (provider.isGuest || !provider.isAuthenticated) return;
+
+    final s = AppStrings.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final deleted = await showPalabraDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteAccountDialog(
+        email: provider.userEmail ?? '',
+      ),
+    );
+
+    if (deleted == true) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(s.deleteAccountSuccess),
+          duration: const Duration(milliseconds: 3000),
+        ),
+      );
     }
   }
 
   void _openDateFilterDialog() {
-    showDialog(context: context, builder: (_) => const DateFilterDialog());
+    showPalabraDialog<void>(
+      context: context,
+      builder: (_) => const DateFilterDialog(),
+    );
+  }
+
+  void _clearAllFilters(AppProvider provider) {
+    _searchController.clear();
+    provider.clearAllFilters();
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final isDesktop = _isDesktop(context);
+
     return Consumer<AppProvider>(
-      builder: (context, provider, child) {
-        return Scaffold(
-          backgroundColor: AppTheme.canvasColor(context),
-          body: _isDesktop ? _buildDesktopLayout(provider) : _buildMobileLayout(provider),
-          floatingActionButton: _isDesktop
-              ? null
-              : FloatingActionButton.extended(
-                  onPressed: () => _openEditor(entry: null),
-                  icon: const Icon(Icons.add, size: 20),
-                  label: const Text('Yeni'),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-        );
-      },
-    );
-  }
+      builder: (context, provider, _) {
+        // Keep text field synced if filters were cleared programmatically
+        if (provider.query.isEmpty && _searchController.text.isNotEmpty) {
+          _searchController.clear();
+        }
 
-  // DESKTOP â€” Two-pane layout
-  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-
-  Widget _buildDesktopLayout(AppProvider provider) {
-    return Row(
-      children: [
-        SizedBox(width: _kSidebarWidth, child: _DesktopSidebar(provider: provider)),
-        Container(width: 1, color: AppTheme.dividerColor(context)),
-        Expanded(
-          child: _DesktopMainWorkspace(
-            provider: provider,
-            searchController: _searchController,
-            onNew: () => _openEditor(entry: null),
-            onPickDate: _openDateFilterDialog,
-            onCopy: (s) => _copyText(s),
-            onEdit: (e) => _openEditor(entry: e),
-            onDelete: (e) => _confirmDelete(e),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-  // MOBILE LAYOUT
-  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-
-  Widget _buildMobileLayout(AppProvider provider) {
-    return Column(
-      children: [
-        if (!_mobileSearchExpanded)
-          _MobileTopBar(
-            provider: provider,
-            onSearchToggle: () => setState(() => _mobileSearchExpanded = !_mobileSearchExpanded),
-            onPickDate: _openDateFilterDialog,
-          ),
-        if (_mobileSearchExpanded)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: TextField(
-              controller: _searchController,
-              autofocus: true,
-              onChanged: (v) => provider.setQuery(v),
-              onSubmitted: (_) => setState(() => _mobileSearchExpanded = false),
-              decoration: InputDecoration(
-                hintText: 'Ara...',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.close, size: 20),
-                  onPressed: () {
-                    _searchController.clear();
-                    provider.setQuery('');
-                    setState(() => _mobileSearchExpanded = false);
-                  },
-                  constraints: const BoxConstraints(),
-                  padding: EdgeInsets.zero,
-                ),
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              ),
-            ),
-          ),
-        const SizedBox(height: 10),
-        AnimatedPillTabs(
-          labels: const ['Kelimeler', 'Gramer', 'Cümleler'],
-          values: const ['word', 'grammar', 'sentence'],
-          activeValue: provider.activeType,
-          onValueChanged: (value) {
-            provider.setType(value);
-            provider.clearTags();
-          },
-        ),
-        const SizedBox(height: 10),
-        if (provider.activeTabTags.isNotEmpty)
-          SizedBox(
-            height: 42,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              shrinkWrap: true,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                _MobileFilterChip(
-                  label: 'Tümü',
-                  selected: provider.activeTags.isEmpty,
-                  onSelected: (_) => provider.clearTags(),
-                ),
-                const SizedBox(width: 6),
-                for (final tag in provider.activeTabTags)
-                  _MobileFilterChip(
-                    label: '#$tag',
-                    selected: provider.activeTags.contains(tag),
-                    onSelected: (_) => provider.toggleTag(tag),
-                  ),
-                const SizedBox(width: 10),
-                const QuickDayStepper(),
-              ],
-            ),
-          ),
-        const SizedBox(height: 6),
-        if (provider.dateFilterMode != DateFilterMode.none)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: _buildDateChip(provider),
-            ),
-          ),
-        Expanded(
-          child: SmoothTabSwitcher(
-            child: _EntryFeed(
-              key: ValueKey('${provider.activeType}_${provider.activeTags.join(',')}'),
+        if (isDesktop) {
+          return Scaffold(
+            backgroundColor: c.canvas,
+            body: _DesktopEditorialLayout(
               provider: provider,
+              searchController: _searchController,
+              onNew: () => _openEditor(),
+              onPickDate: _openDateFilterDialog,
+              onSignOut: _confirmSignOut,
+              onDeleteAccount: _confirmDeleteAccount,
+              onClearAllFilters: () => _clearAllFilters(provider),
               onCopy: _copyText,
               onEdit: (e) => _openEditor(entry: e),
               onDelete: _confirmDelete,
             ),
+          );
+        }
+
+        return Scaffold(
+          backgroundColor: c.canvas,
+          body: _MobileErgonomicLayout(
+            provider: provider,
+            searchController: _searchController,
+            onNew: () => _openEditor(),
+            onPickDate: _openDateFilterDialog,
+            onSignOut: _confirmSignOut,
+            onDeleteAccount: _confirmDeleteAccount,
+            onClearAllFilters: () => _clearAllFilters(provider),
+            onCopy: _copyText,
+            onEdit: (e) => _openEditor(entry: e),
+            onDelete: _confirmDelete,
+          ),
+          bottomNavigationBar: _MobileBottomDock(
+            provider: provider,
+            onNew: () => _openEditor(),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Builds a stable transition key whenever language, category, or calendar day changes.
+String _workspaceSwitchKey(AppProvider p) =>
+    '${p.language}|${p.activeType}|${p.dateFilterMode.name}|'
+    '${p.primaryDate?.millisecondsSinceEpoch ?? 0}|'
+    '${p.secondaryDate?.millisecondsSinceEpoch ?? 0}';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DESKTOP — TIGHT SINGLE-ROW COMMAND BAR + EDITORIAL TABS + MASONRY GRID
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _DesktopEditorialLayout extends StatelessWidget {
+  final AppProvider provider;
+  final TextEditingController searchController;
+  final VoidCallback onNew;
+  final VoidCallback onPickDate;
+  final VoidCallback onSignOut;
+  final VoidCallback onDeleteAccount;
+  final VoidCallback onClearAllFilters;
+  final void Function(EntryModel) onCopy;
+  final void Function(EntryModel) onEdit;
+  final void Function(EntryModel) onDelete;
+
+  const _DesktopEditorialLayout({
+    required this.provider,
+    required this.searchController,
+    required this.onNew,
+    required this.onPickDate,
+    required this.onSignOut,
+    required this.onDeleteAccount,
+    required this.onClearAllFilters,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final stats = provider.stats;
+    final entries = provider.filteredEntries;
+    final hasAdvancedDate = provider.dateFilterMode != DateFilterMode.none &&
+        provider.dateFilterMode != DateFilterMode.onDay;
+    final switchKey = _workspaceSwitchKey(provider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Tight, optically aligned single-row desktop control strip (32px controls)
+        Container(
+          decoration: BoxDecoration(
+            color: c.surface,
+            border: Border(bottom: BorderSide(color: c.divider, width: 1)),
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: AppBreakpoints.maxContentWidth),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 9),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // Left group: Wordmark + compact count + optional Guest chip + DE|EN|ES segment
+                    const _BrandWordmark(fontSize: 19),
+                    const SizedBox(width: 10),
+                    EntryCounterBadge(
+                      stats: stats,
+                      activeLanguage: provider.language,
+                      compact: true,
+                    ),
+                    if (provider.isGuest) ...[
+                      const SizedBox(width: 6),
+                      _GuestPill(label: s.guestBadge),
+                    ],
+                    const SizedBox(width: 12),
+                    Container(width: 1, height: 18, color: c.divider),
+                    const SizedBox(width: 12),
+                    _DesktopLanguageSwitch(
+                      language: provider.language,
+                      onChanged: provider.setLanguage,
+                    ),
+
+                    const SizedBox(width: 14),
+
+                    // Right-aligned search + stepper + compact utility group + New CTA
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 250),
+                          child: _SearchInput(
+                            controller: searchController,
+                            query: provider.query,
+                            height: 32,
+                            hint: s.searchHintDesktop,
+                            onChanged: provider.setQuery,
+                            onClear: () {
+                              searchController.clear();
+                              provider.setQuery('');
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(width: 8),
+                    const QuickDayStepper(height: 32),
+                    const SizedBox(width: 6),
+
+                    // Grouped utility controls (all 32px height)
+                    _HeaderIconButton(
+                      icon: Icons.calendar_today_outlined,
+                      tooltip: s.dateFilterTooltip,
+                      active: provider.dateFilterMode != DateFilterMode.none,
+                      size: 32,
+                      iconSize: 16,
+                      onTap: onPickDate,
+                    ),
+                    const SizedBox(width: 4),
+                    _UiLocaleTogglePill(
+                      isTr: s.isTr,
+                      tooltip: s.switchUiLanguageTooltip,
+                      onTap: provider.toggleUiLocale,
+                    ),
+                    const SizedBox(width: 4),
+                    _HeaderIconButton(
+                      icon: provider.themeDark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      tooltip:
+                          provider.themeDark ? s.lightThemeTooltip : s.darkThemeTooltip,
+                      size: 32,
+                      iconSize: 16.5,
+                      onTap: provider.toggleTheme,
+                    ),
+                    const SizedBox(width: 4),
+                    _HeaderIconButton(
+                      icon: Icons.logout_rounded,
+                      tooltip:
+                          provider.isGuest ? s.exitGuestTooltip : s.signOutTooltip,
+                      size: 32,
+                      iconSize: 16.5,
+                      onTap: onSignOut,
+                    ),
+                    if (!provider.isGuest) ...[
+                      const SizedBox(width: 4),
+                      _DesktopAccountMenuButton(
+                        email: provider.userEmail,
+                        onSignOut: onSignOut,
+                        onDeleteAccount: onDeleteAccount,
+                      ),
+                    ],
+
+                    const SizedBox(width: 8),
+                    Container(width: 1, height: 18, color: c.divider),
+                    const SizedBox(width: 10),
+
+                    _DesktopPrimaryButton(
+                      label: s.newButton,
+                      onTap: onNew,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        if (provider.syncErrorKind != null)
+          _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
+
+        // 2. Scrollable editorial workspace: underline category tabs + compact tag strip + masonry grid
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= AppBreakpoints.wideDesktop ? 3 : 2;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 48),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppBreakpoints.maxContentWidth,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 18),
+
+                          // Editorial underline category bar + active filter info
+                          Container(
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(color: c.divider, width: 1),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                _EditorialUnderlineTabs(
+                                  activeType: provider.activeType,
+                                  stats: stats,
+                                  onChanged: provider.setType,
+                                ),
+                                const Spacer(),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (hasAdvancedDate) ...[
+                                        _DateFilterTag(provider: provider),
+                                        const SizedBox(width: 10),
+                                      ],
+                                      if (provider.hasActiveFilters) ...[
+                                        Text(
+                                          s.resultsCount(entries.length),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: c.textMuted,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        HoverInteractive(
+                                          onTap: onClearAllFilters,
+                                          builder: (context, hovered, _) => AnimatedContainer(
+                                            duration: AppMotion.fast,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: hovered
+                                                  ? c.accentSoft
+                                                  : Colors.transparent,
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              s.clear,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.accent,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          // Compact tag filter strip
+                          if (provider.activeTabTags.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            _TagFilterStrip(
+                              tags: provider.activeTabTags,
+                              activeTags: provider.activeTags,
+                              onClear: provider.clearTags,
+                              onToggle: provider.toggleTag,
+                            ),
+                          ],
+
+                          const SizedBox(height: 16),
+
+                          // Smooth AnimatedSwitcher on language / category / date changes
+                          PalabraContentSwitcher(
+                            switchKey: switchKey,
+                            child: entries.isEmpty
+                                ? _EditorialEmptyState(
+                                    hasFilters: provider.hasActiveFilters,
+                                    activeType: provider.activeType,
+                                    onNew: onNew,
+                                    onClearFilters: onClearAllFilters,
+                                  )
+                                : _DesktopBalancedGrid(
+                                    entries: entries,
+                                    columnCount: columns,
+                                    activeTags: provider.activeTags,
+                                    onTagTap: provider.toggleTag,
+                                    onCopy: onCopy,
+                                    onEdit: onEdit,
+                                    onDelete: onDelete,
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -272,522 +605,356 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-bool _isSameDay(DateTime a, DateTime b) =>
-    a.year == b.year && a.month == b.month && a.day == b.day;
+/// Equal-height-per-row desktop card grid so adjacent cards align cleanly on
+/// every row while staying compact without wasted vertical whitespace.
+class _DesktopBalancedGrid extends StatelessWidget {
+  final List<EntryModel> entries;
+  final int columnCount;
+  final Set<String> activeTags;
+  final void Function(String tag) onTagTap;
+  final void Function(EntryModel) onCopy;
+  final void Function(EntryModel) onEdit;
+  final void Function(EntryModel) onDelete;
 
-String _dateChipLabel(AppProvider provider) {
-  final mode = provider.dateFilterMode;
-  final p = provider.primaryDate;
-  final s = provider.secondaryDate;
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-
-  String label(DateTime d) {
-    if (_isSameDay(d, today)) return 'Bugün';
-    if (_isSameDay(d, today.subtract(const Duration(days: 1)))) return 'Dün';
-    return DateFormat('d MMM', 'tr_TR').format(d);
-  }
-
-  switch (mode) {
-    case DateFilterMode.onDay:
-      return p != null ? label(p) : 'Tümü';
-    case DateFilterMode.before:
-      return p != null ? '${label(p)} ve öncesi' : 'Tümü';
-    case DateFilterMode.after:
-      return p != null ? '${label(p)} ve sonrası' : 'Tümü';
-    case DateFilterMode.range: {
-      final start = (p != null && s != null && p.isBefore(s)) ? p : (s ?? p);
-      final end = (p != null && s != null && p.isBefore(s)) ? s : (p ?? s);
-      return '${start != null ? label(start) : ''} â€“ ${end != null ? label(end) : ''}';
-    }
-    case DateFilterMode.none:
-      return 'Tümü';
-  }
-}
-
-/// Dismissible chip shown when an advanced date filter is active.
-Widget _buildDateChip(AppProvider provider) {
-  if (provider.dateFilterMode == DateFilterMode.none) {
-    return const SizedBox.shrink();
-  }
-  return Chip(
-    avatar: const Icon(Icons.calendar_today, size: 16),
-    label: Text(_dateChipLabel(provider)),
-    deleteIcon: const Icon(Icons.close, size: 18),
-    onDeleted: () => provider.clearDateFilter(),
-    visualDensity: VisualDensity.compact,
-  );
-}
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// DESKTOP SIDEBAR
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-
-class _DesktopSidebar extends StatelessWidget {
-  final AppProvider provider;
-
-  const _DesktopSidebar({required this.provider});
-
-  static const List<_SidebarItem> _navItems = [
-    _SidebarItem('word', Icons.label_outlined, 'Kelimeler'),
-    _SidebarItem('grammar', Icons.description_outlined, 'Gramer'),
-    _SidebarItem('sentence', Icons.format_quote_outlined, 'Cümleler'),
-  ];
-
-  int _entryCount(AppProvider p, String type) {
-    return p.allEntries.where((e) => e.language == p.language && e.type == type).length;
-  }
+  const _DesktopBalancedGrid({
+    required this.entries,
+    required this.columnCount,
+    required this.activeTags,
+    required this.onTagTap,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final primary = AppTheme.primaryTextColor(context);
-    final muted = AppTheme.mutedTextColor(context);
-    final activeNav = AppTheme.activeNavColor(context);
-    final activeNavText = AppTheme.activeNavTextColor(context);
-    final activeNavBadge = AppTheme.activeNavBadgeColor(context);
+    final rowCount = (entries.length / columnCount).ceil();
 
-    return Container(
-      color: AppTheme.sidebarColor(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var row = 0; row < rowCount; row++) ...[
+          if (row > 0) const SizedBox(height: 14),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var col = 0; col < columnCount; col++) ...[
+                  if (col > 0) const SizedBox(width: 14),
+                  Expanded(
+                    child: (row * columnCount + col < entries.length)
+                        ? _buildCard(row * columnCount + col)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCard(int index) {
+    final entry = entries[index];
+    return StaggeredEntrance(
+      key: ValueKey('anim_${entry.id}'),
+      index: index,
+      child: EntryCard(
+        key: ValueKey(entry.id),
+        entry: entry,
+        isDesktop: true,
+        activeTags: activeTags,
+        onTagTap: onTagTap,
+        onCopy: () => onCopy(entry),
+        onEdit: () => onEdit(entry),
+        onDelete: () => onDelete(entry),
+      ),
+    );
+  }
+}
+
+class _EditorialUnderlineTabs extends StatelessWidget {
+  final String activeType;
+  final EntryStats stats;
+  final ValueChanged<String> onChanged;
+
+  const _EditorialUnderlineTabs({
+    required this.activeType,
+    required this.stats,
+    required this.onChanged,
+  });
+
+  static const _types = ['word', 'grammar', 'sentence'];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final type in _types) ...[
+          _UnderlineTabItem(
+            label: s.categoryPlural(type),
+            count: stats.countForType(type),
+            active: activeType == type,
+            colors: c,
+            onTap: () => onChanged(type),
+          ),
+          const SizedBox(width: 24),
+        ],
+      ],
+    );
+  }
+}
+
+class _UnderlineTabItem extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool active;
+  final PalabraColors colors;
+  final VoidCallback onTap;
+
+  const _UnderlineTabItem({
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colors;
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                Row(
-                  children: [
-                    const Text(
-                      'Palabra',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.5),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.calendar_today, size: 18),
-                      onPressed: () => showDialog(
-                        context: context,
-                        builder: (_) => const DateFilterDialog(),
-                      ),
-                      constraints: const BoxConstraints(),
-                      padding: EdgeInsets.zero,
-                      tooltip: 'Takvim',
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      icon: Icon(provider.themeDark ? Icons.wb_sunny : Icons.wb_cloudy),
-                      onPressed: provider.toggleTheme,
-                      constraints: const BoxConstraints(),
-                      padding: EdgeInsets.zero,
-                      tooltip: provider.themeDark ? 'Aydınlık Mod' : 'Karanlık Mod',
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                _LanguagePill(
-                  value: provider.language,
-                  onChanged: provider.setLanguage,
-                  primary: primary,
-                  activeNav: activeNav,
-                  activeNavText: activeNavText,
-                ),
-              ],
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            height: 1,
-            color: AppTheme.dividerColor(context),
-          ),
-          const SizedBox(height: 14),
-
-          ..._navItems.map((item) {
-            final isActive = provider.activeType == item.value;
-            final count = _entryCount(provider, item.value);
-            return _SidebarNavItem(
-              icon: item.icon,
-              label: item.label,
-              isActive: isActive,
-              count: count,
-              primary: primary,
-              muted: muted,
-              activeNav: activeNav,
-              activeNavText: activeNavText,
-              activeNavBadge: activeNavBadge,
-              onTap: () => provider.setType(item.value),
-            );
-          }),
-
-          const Spacer(),
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Text(
-              'ETİKETLER',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.8,
-                color: muted,
-              ),
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              children: [
-                _SidebarTagChip(
-                  label: 'Tümü',
-                  selected: provider.activeTags.isEmpty,
-                  onTap: () => provider.clearTags(),
-                  primary: primary,
-                  muted: muted,
-                  activeNav: activeNav,
-                  activeNavText: activeNavText,
-                ),
-                const SizedBox(height: 6),
-                for (final tag in provider.activeTabTags)
-                  _SidebarTagChip(
-                    label: '#$tag',
-                    selected: provider.activeTags.contains(tag),
-                    onTap: () => provider.toggleTag(tag),
-                    primary: primary,
-                    muted: muted,
-                    activeNav: activeNav,
-                    activeNavText: activeNavText,
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    letterSpacing: -0.2,
+                    color: active
+                        ? c.textPrimary
+                        : (hovered ? c.textSecondary : c.textMuted),
                   ),
+                ),
+                const SizedBox(width: 5.5),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: active ? c.accent : c.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          AnimatedContainer(
+            duration: AppMotion.normal,
+            curve: AppMotion.curve,
+            height: 2,
+            width: active ? 48 : 0,
+            decoration: BoxDecoration(
+              color: c.accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _SidebarItem {
-  final String value;
-  final IconData icon;
-  final String label;
-
-  const _SidebarItem(this.value, this.icon, this.label);
-}
-
-class _SidebarNavItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool isActive;
-  final int count;
-  final Color primary;
-  final Color muted;
-  final Color activeNav;
-  final Color activeNavText;
-  final Color activeNavBadge;
-  final VoidCallback onTap;
-
-  const _SidebarNavItem({
-    required this.icon,
-    required this.label,
-    required this.isActive,
-    required this.count,
-    required this.primary,
-    required this.muted,
-    required this.activeNav,
-    required this.activeNavText,
-    required this.activeNavBadge,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          color: isActive ? activeNav : Colors.transparent,
-          child: Row(
-            children: [
-              Icon(icon, size: 17, color: isActive ? activeNavText : muted),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    color: isActive ? activeNavText : primary,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: (isActive ? activeNavBadge : muted).withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: isActive ? activeNavBadge : muted,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SidebarTagChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Color primary;
-  final Color muted;
-  final Color activeNav;
-  final Color activeNavText;
-
-  const _SidebarTagChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.primary,
-    required this.muted,
-    required this.activeNav,
-    required this.activeNavText,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          color: selected ? activeNav : Colors.transparent,
-          child: Row(
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: selected ? activeNavText : muted,
-                ),
-              ),
-              const Spacer(),
-              if (selected)
-                const Icon(Icons.check, size: 14, color: Color(0xFF3B82F6)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Full-width sleek pill language toggle (Almanca | İngilizce) with
-/// AnimatedAlign indicator (200ms).
-class _LanguagePill extends StatefulWidget {
-  final String value; // 'de' | 'en'
+/// Tight segmented study-language pill (`DE | EN | ES`) at 32px height.
+class _DesktopLanguageSwitch extends StatelessWidget {
+  final String language;
   final ValueChanged<String> onChanged;
-  final Color primary;
-  final Color activeNav;
-  final Color activeNavText;
 
-  const _LanguagePill({
-    required this.value,
+  const _DesktopLanguageSwitch({
+    required this.language,
     required this.onChanged,
-    required this.primary,
-    required this.activeNav,
-    required this.activeNavText,
-  });
-
-  @override
-  State<_LanguagePill> createState() => _LanguagePillState();
-}
-
-class _LanguagePillState extends State<_LanguagePill> {
-  late Alignment _alignment;
-
-  @override
-  void initState() {
-    super.initState();
-    _alignment = widget.value == 'de' ? Alignment.centerLeft : Alignment.centerRight;
-  }
-
-  @override
-  void didUpdateWidget(_LanguagePill oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      setState(() {
-        _alignment = widget.value == 'de' ? Alignment.centerLeft : Alignment.centerRight;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        widget.onChanged(widget.value == 'de' ? 'en' : 'de');
-      },
-      child: AnimatedAlign(
-        alignment: _alignment,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        child: Container(
-          width: double.infinity,
-          height: 32,
-          decoration: BoxDecoration(
-            color: widget.activeNav,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _PillSide(label: 'Almanca', selected: widget.value == 'de', primary: widget.primary, activeNavText: widget.activeNavText),
-              const SizedBox(width: 6),
-              _PillSide(label: 'İngilizce', selected: widget.value == 'en', primary: widget.primary, activeNavText: widget.activeNavText),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PillSide extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final Color primary;
-  final Color activeNavText;
-
-  const _PillSide({
-    required this.label,
-    required this.selected,
-    required this.primary,
-    required this.activeNavText,
   });
 
   @override
   Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      height: 32,
+      padding: const EdgeInsets.all(2.5),
       decoration: BoxDecoration(
-        color: selected ? Colors.transparent : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
+        color: c.surfaceSubtle,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: c.border, width: 1),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: selected ? activeNavText : primary,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final code in EntryModel.supportedLanguages)
+            _LangSegment(
+              code: code.toUpperCase(),
+              tooltip: s.studyLanguageName(code),
+              active: language == code,
+              onTap: () => onChanged(code),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LangSegment extends StatelessWidget {
+  final String code;
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _LangSegment({
+    required this.code,
+    required this.tooltip,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: HoverInteractive(
+        onTap: onTap,
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          height: 25,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? c.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(6.5),
+            border: Border.all(
+              color: active ? c.border : Colors.transparent,
+              width: 1,
+            ),
+          ),
+          child: Text(
+            code,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              letterSpacing: 0.3,
+              color: active
+                  ? c.textPrimary
+                  : (hovered ? c.textSecondary : c.textMuted),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// DESKTOP MAIN WORKSPACE
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+class _UiLocaleTogglePill extends StatelessWidget {
+  final bool isTr;
+  final String tooltip;
+  final VoidCallback onTap;
 
-class _DesktopMainWorkspace extends StatelessWidget {
-  final AppProvider provider;
-  final TextEditingController searchController;
-  final VoidCallback onNew;
-  final VoidCallback onPickDate;
-  final void Function(String) onCopy;
-  final void Function(EntryModel?) onEdit;
-  final void Function(EntryModel) onDelete;
-
-  const _DesktopMainWorkspace({
-    required this.provider,
-    required this.searchController,
-    required this.onNew,
-    required this.onPickDate,
-    required this.onCopy,
-    required this.onEdit,
-    required this.onDelete,
+  const _UiLocaleTogglePill({
+    required this.isTr,
+    required this.tooltip,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _kMaxContentWidth),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 24, left: 24, right: 24, bottom: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 340),
-                      child: TextField(
-                        controller: searchController,
-                        onChanged: (v) => provider.setQuery(v),
-                        decoration: InputDecoration(
-                          hintText: 'Ara...',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          suffixIcon: searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 18),
-                                  onPressed: () {
-                                    searchController.clear();
-                                    provider.setQuery('');
-                                  },
-                                  constraints: const BoxConstraints(),
-                                  padding: EdgeInsets.zero,
-                                )
-                              : null,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                        textInputAction: TextInputAction.search,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (provider.dateFilterMode != DateFilterMode.none) ...[
-                    _buildDateChip(provider),
-                    const SizedBox(width: 8),
-                  ],
-                  const QuickDayStepper(),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Yeni'),
-                    onPressed: onNew,
-                  ),
-                ],
-              ),
+    final c = PalabraColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: HoverInteractive(
+        onTap: onTap,
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 8.5),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: hovered ? c.surfaceHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(8.5),
+            border: Border.all(
+              color: hovered ? c.borderStrong : c.border,
+              width: 1,
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: _EntryFeed(
-                provider: provider,
-                onCopy: onCopy,
-                onEdit: onEdit,
-                onDelete: onDelete,
+          ),
+          child: Text(
+            isTr ? 'TR' : 'EN',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+              color: hovered ? c.textPrimary : c.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopPrimaryButton extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+
+  const _DesktopPrimaryButton({
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return HoverInteractive(
+      onTap: onTap,
+      hoverLift: 0.75,
+      builder: (context, hovered, pressed) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: pressed
+              ? c.accentSolidBg.withValues(alpha: 0.88)
+              : (hovered ? c.accent : c.accentSolidBg),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.add_rounded, size: 16, color: c.accentOnSolid),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.1,
+                color: c.accentOnSolid,
               ),
             ),
           ],
@@ -797,179 +964,665 @@ class _DesktopMainWorkspace extends StatelessWidget {
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// MOBILE TOP BAR
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+class _GuestPill extends StatelessWidget {
+  final String label;
 
-class _MobileTopBar extends StatelessWidget {
+  const _GuestPill({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: c.accentSoft,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.accent.withValues(alpha: 0.3), width: 1),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: c.accent,
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MOBILE — ONE-HANDED ERGONOMIC LAYOUT + BOTTOM NAVIGATION & ACTION DOCK
+// (Preserved layout structure with DE/EN/ES picker, TR/EN toggle & compact pills)
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _MobileErgonomicLayout extends StatelessWidget {
   final AppProvider provider;
-  final VoidCallback onSearchToggle;
+  final TextEditingController searchController;
+  final VoidCallback onNew;
   final VoidCallback onPickDate;
+  final VoidCallback onSignOut;
+  final VoidCallback onDeleteAccount;
+  final VoidCallback onClearAllFilters;
+  final void Function(EntryModel) onCopy;
+  final void Function(EntryModel) onEdit;
+  final void Function(EntryModel) onDelete;
 
-  const _MobileTopBar({
+  const _MobileErgonomicLayout({
     required this.provider,
-    required this.onSearchToggle,
+    required this.searchController,
+    required this.onNew,
     required this.onPickDate,
+    required this.onSignOut,
+    required this.onDeleteAccount,
+    required this.onClearAllFilters,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AppBar(
-      title: const Text('Palabra', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.search),
-          tooltip: 'Ara',
-          onPressed: onSearchToggle,
-        ),
-        const SizedBox(width: 6),
-        GestureDetector(
-          onTap: () => provider.setLanguage(provider.language == 'de' ? 'en' : 'de'),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppTheme.cardCollapsedColor(context),
-              border: Border.all(color: AppTheme.cardBorderCollapsedColor(context), width: 1),
-              borderRadius: BorderRadius.circular(10),
-            ),
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final stats = provider.stats;
+    final entries = provider.filteredEntries;
+    final hasAdvancedDate = provider.dateFilterMode != DateFilterMode.none &&
+        provider.dateFilterMode != DateFilterMode.onDay;
+    final switchKey = _workspaceSwitchKey(provider);
+
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Clean mobile header: brand + total counter + compact controls
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  provider.language == 'de' ? 'DE' : 'EN',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                const _BrandWordmark(fontSize: 22),
+                const SizedBox(width: 10),
+                EntryCounterBadge(
+                  stats: stats,
+                  activeLanguage: provider.language,
+                  compact: true,
+                ),
+                const Spacer(),
+                // Compact DE / EN / ES study language picker (same footprint as before)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  tooltip: s.studyLanguageName(provider.language),
+                  onSelected: provider.setLanguage,
+                  itemBuilder: (_) => [
+                    for (final code in EntryModel.supportedLanguages)
+                      PopupMenuItem<String>(
+                        value: code,
+                        child: Row(
+                          children: [
+                            Text(
+                              code.toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: provider.language == code
+                                    ? c.accent
+                                    : c.textMuted,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                s.studyLanguageName(code),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: provider.language == code
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (provider.language == code)
+                              Icon(Icons.check_rounded, size: 16, color: c.accent),
+                          ],
+                        ),
+                      ),
+                  ],
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: c.border, width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          provider.language.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 15,
+                          color: c.textMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _HeaderIconButton(
+                  icon: provider.themeDark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  tooltip:
+                      provider.themeDark ? s.lightThemeTooltip : s.darkThemeTooltip,
+                  onTap: provider.toggleTheme,
+                ),
+                const SizedBox(width: 2),
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.more_vert_rounded, size: 20, color: c.textSecondary),
+                  onSelected: (value) {
+                    if (value == 'locale') provider.toggleUiLocale();
+                    if (value == 'date') onPickDate();
+                    if (value == 'signout') onSignOut();
+                    if (value == 'delete_account') onDeleteAccount();
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'locale',
+                      child: Row(
+                        children: [
+                          Icon(Icons.translate_rounded, size: 17, color: c.textSecondary),
+                          const SizedBox(width: 10),
+                          Text(
+                            s.uiLanguageMenuLabel,
+                            style: TextStyle(fontSize: 14, color: c.textPrimary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'date',
+                      child: Row(
+                        children: [
+                          Icon(Icons.calendar_today_outlined, size: 17, color: c.textSecondary),
+                          const SizedBox(width: 10),
+                          Text(
+                            s.dateRangeMenuLabel,
+                            style: TextStyle(fontSize: 14, color: c.textPrimary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'signout',
+                      child: Row(
+                        children: [
+                          Icon(Icons.logout_rounded, size: 17, color: c.textSecondary),
+                          const SizedBox(width: 10),
+                          Text(
+                            provider.isGuest ? s.exitGuestConfirm : s.signOutConfirm,
+                            style: TextStyle(fontSize: 14, color: c.textPrimary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!provider.isGuest) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'delete_account',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_forever_outlined,
+                              size: 17,
+                              color: c.destructive,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              s.deleteAccount,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: c.destructive,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
           ),
+
+          if (provider.syncErrorKind != null)
+            _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
+
+          // 2. Perfectly aligned full-width search bar
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _SearchInput(
+              controller: searchController,
+              query: provider.query,
+              height: 42,
+              hint: s.searchHintMobile,
+              onChanged: provider.setQuery,
+              onClear: () {
+                searchController.clear();
+                provider.setQuery('');
+              },
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // 3. Compact daily date stepper + calendar + visible count
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const QuickDayStepper(compact: true, height: 36),
+                const SizedBox(width: 6),
+                _HeaderIconButton(
+                  icon: Icons.calendar_today_outlined,
+                  tooltip: s.dateFilterTooltip,
+                  active: provider.dateFilterMode != DateFilterMode.none,
+                  size: 36,
+                  onTap: onPickDate,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: hasAdvancedDate
+                        ? _DateFilterTag(provider: provider)
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                s.entriesCount(entries.length),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: c.textMuted,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              if (provider.hasActiveFilters) ...[
+                                const SizedBox(width: 8),
+                                GestureDetector(
+                                  onTap: onClearAllFilters,
+                                  child: Text(
+                                    s.clear,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 4. Compact horizontal pill tag filter strip
+          if (provider.activeTabTags.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            SizedBox(
+              height: 28,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  Center(
+                    child: _FilterTagChip(
+                      label: s.all,
+                      selected: provider.activeTags.isEmpty,
+                      compact: true,
+                      onTap: provider.clearTags,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  for (final tag in provider.activeTabTags) ...[
+                    Center(
+                      child: _FilterTagChip(
+                        label: '#$tag',
+                        selected: provider.activeTags.contains(tag),
+                        compact: true,
+                        onTap: () => provider.toggleTag(tag),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 10),
+
+          // 5. Spacious vertical reading feed with smooth AnimatedSwitcher
+          Expanded(
+            child: PalabraContentSwitcher(
+              switchKey: switchKey,
+              child: entries.isEmpty
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+                      child: _EditorialEmptyState(
+                        hasFilters: provider.hasActiveFilters,
+                        activeType: provider.activeType,
+                        onNew: onNew,
+                        onClearFilters: onClearAllFilters,
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (_, index) {
+                        final entry = entries[index];
+                        return StaggeredEntrance(
+                          key: ValueKey('m_anim_${entry.id}'),
+                          index: index,
+                          child: EntryCard(
+                            key: ValueKey(entry.id),
+                            entry: entry,
+                            isDesktop: false,
+                            activeTags: provider.activeTags,
+                            onTagTap: provider.toggleTag,
+                            onCopy: () => onCopy(entry),
+                            onEdit: () => onEdit(entry),
+                            onDelete: () => onDelete(entry),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One-handed bottom dock with category switcher + integrated primary `+` CTA.
+class _MobileBottomDock extends StatelessWidget {
+  final AppProvider provider;
+  final VoidCallback onNew;
+
+  const _MobileBottomDock({
+    required this.provider,
+    required this.onNew,
+  });
+
+  static const _items = [
+    (value: 'word', icon: Icons.bookmark_border_rounded),
+    (value: 'grammar', icon: Icons.menu_book_outlined),
+    (value: 'sentence', icon: Icons.format_quote_outlined),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final stats = provider.stats;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.divider, width: 1)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+          child: Row(
+            children: [
+              for (final item in _items)
+                Expanded(
+                  child: _BottomCategoryButton(
+                    icon: item.icon,
+                    label: s.categoryPlural(item.value),
+                    count: stats.countForType(item.value),
+                    active: provider.activeType == item.value,
+                    onTap: () => provider.setType(item.value),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: s.addNewEntryTooltip,
+                child: Material(
+                  color: c.accentSolidBg,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    onTap: onNew,
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox(
+                      width: 48,
+                      height: 46,
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 24,
+                        color: c.accentOnSolid,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(width: 6),
-        IconButton(
-          icon: const Icon(Icons.calendar_today),
-          tooltip: provider.dateFilterMode != DateFilterMode.none
-              ? 'Tarih Filtresini Temizle'
-              : 'Tarih Seç',
-          onPressed: onPickDate,
+      ),
+    );
+  }
+}
+
+class _BottomCategoryButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final int count;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _BottomCategoryButton({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          decoration: BoxDecoration(
+            color: active ? c.accentSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: active ? c.accent : c.textMuted,
+                  ),
+                  if (count > 0) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: active ? c.accent : c.textMuted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? c.accent : c.textSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(width: 6),
-        IconButton(
-          icon: Icon(provider.themeDark ? Icons.wb_sunny : Icons.wb_cloudy),
-          onPressed: provider.toggleTheme,
-          tooltip: provider.themeDark ? 'Aydınlık Mod' : 'Karanlık Mod',
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED EDITORIAL PRIMITIVES
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _BrandWordmark extends StatelessWidget {
+  final double fontSize;
+
+  const _BrandWordmark({required this.fontSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          'Wortloom',
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.7,
+            color: c.textPrimary,
+          ),
+        ),
+        const SizedBox(width: 2),
+        Container(
+          width: 5.5,
+          height: 5.5,
+          decoration: BoxDecoration(
+            color: c.accent,
+            shape: BoxShape.circle,
+          ),
         ),
       ],
     );
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// ENTRY FEED (shared)
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+class _SearchInput extends StatelessWidget {
+  final TextEditingController controller;
+  final String query;
+  final double height;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
 
-class _EntryFeed extends StatelessWidget {
-  final AppProvider provider;
-  final void Function(String) onCopy;
-  final void Function(EntryModel?) onEdit;
-  final void Function(EntryModel) onDelete;
-
-  const _EntryFeed({
-    super.key,
-    required this.provider,
-    required this.onCopy,
-    required this.onEdit,
-    required this.onDelete,
+  const _SearchInput({
+    required this.controller,
+    required this.query,
+    required this.height,
+    required this.hint,
+    required this.onChanged,
+    required this.onClear,
   });
 
   @override
   Widget build(BuildContext context) {
-    final entries = provider.filteredEntries;
-    final theme = Theme.of(context);
-    final muted = AppTheme.mutedTextColor(context);
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final compact = height <= 34;
 
-    if (entries.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.inbox_outlined, size: 56, color: muted),
-            const SizedBox(height: 14),
-            Text('Henüz giriş yok', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 6),
-            Text(
-              'Yeni bir kelime, gramer kuralı veya cümle ekleyerek başlayın.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13.5, color: muted, height: 1.5),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return ListView.builder(
-      itemCount: entries.length,
-      itemBuilder: (_, i) {
-        final e = entries[i];
-        return Column(
-          children: [
-            StaggeredListItem(
-              index: i,
-              child: EntryCard(
-                entry: e,
-                onCopy: () => onCopy(e.mainText),
-                onEdit: () => onEdit(e),
-                onDelete: () => onDelete(e),
-              ),
-            ),
-            if (i < entries.length - 1)
-              Divider(height: 1, color: theme.dividerTheme.color),
-          ],
-        );
-      },
-    );
-  }
-}
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// MOBILE FILTER CHIP
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-
-class _MobileFilterChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final ValueChanged<bool> onSelected;
-
-  const _MobileFilterChip({
-    required this.label,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = AppTheme.primaryTextColor(context);
-    final border = AppTheme.cardBorderCollapsedColor(context);
-
-    return GestureDetector(
-      onTapDown: (_) => onSelected(true),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? primary.withValues(alpha: 0.10) : Colors.transparent,
-          border: Border.all(
-            color: selected ? primary : border,
-            width: selected ? 1.0 : 0.5,
+    return SizedBox(
+      height: height,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textAlignVertical: TextAlignVertical.center,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: compact ? 12.5 : 13.5, color: c.textPrimary),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(fontSize: compact ? 12.5 : 13.5, color: c.textMuted),
+          filled: true,
+          fillColor: c.inputFill,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: compact ? 16 : 18,
+            color: c.textMuted,
           ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: selected ? primary : theme.textTheme.bodyMedium?.color,
+          prefixIconConstraints: BoxConstraints(
+            minWidth: compact ? 30 : height,
+            minHeight: height,
+          ),
+          suffixIcon: query.isNotEmpty
+              ? IconButton(
+                  onPressed: onClear,
+                  icon: Icon(Icons.close_rounded, size: 15, color: c.textMuted),
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints(
+                    minWidth: height - 4,
+                    minHeight: height - 4,
+                  ),
+                  tooltip: s.clearSearchTooltip,
+                )
+              : null,
+          suffixIconConstraints: BoxConstraints(
+            minWidth: height - 4,
+            minHeight: height - 4,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(compact ? 9 : 11),
+            borderSide: BorderSide(color: c.border, width: 1),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(compact ? 9 : 11),
+            borderSide: BorderSide(color: c.accent, width: 1.4),
           ),
         ),
       ),
@@ -977,4 +1630,759 @@ class _MobileFilterChip extends StatelessWidget {
   }
 }
 
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+  final double size;
+  final double iconSize;
 
+  const _HeaderIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+    this.size = 36,
+    this.iconSize = 18,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: HoverInteractive(
+        onTap: onTap,
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.curve,
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? c.accentSoft
+                : (hovered ? c.surfaceHover : Colors.transparent),
+            borderRadius: BorderRadius.circular(size <= 34 ? 8.5 : 10),
+            border: Border.all(
+              color: active
+                  ? c.accent.withValues(alpha: 0.35)
+                  : (hovered ? c.border : Colors.transparent),
+              width: 1,
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: iconSize,
+            color: active
+                ? c.accent
+                : (hovered ? c.textPrimary : c.textSecondary),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Scroll behavior enabling touch, trackpad, and mouse drag for horizontal strips.
+class _HorizontalDragScrollBehavior extends MaterialScrollBehavior {
+  const _HorizontalDragScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}
+
+/// Single-row horizontally scrollable compact tag filter strip with mouse-wheel
+/// and click-drag support on desktop.
+class _TagFilterStrip extends StatefulWidget {
+  final List<String> tags;
+  final Set<String> activeTags;
+  final VoidCallback onClear;
+  final ValueChanged<String> onToggle;
+
+  const _TagFilterStrip({
+    required this.tags,
+    required this.activeTags,
+    required this.onClear,
+    required this.onToggle,
+  });
+
+  @override
+  State<_TagFilterStrip> createState() => _TagFilterStripState();
+}
+
+class _TagFilterStripState extends State<_TagFilterStrip> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) return;
+
+    final delta = event.scrollDelta.dx != 0
+        ? event.scrollDelta.dx
+        : event.scrollDelta.dy;
+    final target = (_scrollController.offset + delta).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    if (target != _scrollController.offset) {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final totalCount = widget.tags.length + 1;
+
+    return SizedBox(
+      height: 34,
+      child: Listener(
+        onPointerSignal: _handlePointerSignal,
+        child: ScrollConfiguration(
+          behavior: const _HorizontalDragScrollBehavior(),
+          child: ListView.separated(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            itemCount: totalCount,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (_, index) {
+              if (index == 0) {
+                return Center(
+                  child: _FilterTagChip(
+                    label: s.all,
+                    selected: widget.activeTags.isEmpty,
+                    onTap: widget.onClear,
+                  ),
+                );
+              }
+              final tag = widget.tags[index - 1];
+              return Center(
+                child: _FilterTagChip(
+                  label: '#$tag',
+                  selected: widget.activeTags.contains(tag),
+                  onTap: () => widget.onToggle(tag),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek, intrinsic-width single-line pill chip for tag filtering.
+///
+/// Intentionally avoids `alignment` on [AnimatedContainer] so the chip never
+/// expands to `double.infinity` and always hugs only its own text width.
+class _FilterTagChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final bool compact;
+  final VoidCallback onTap;
+
+  const _FilterTagChip({
+    required this.label,
+    required this.selected,
+    this.compact = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 3)
+            : const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? c.accentSoft
+              : (hovered ? c.surfaceHover : c.surface),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? c.accent.withValues(alpha: 0.4)
+                : (hovered ? c.borderStrong : c.border),
+            width: 0.9,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: compact ? 11.5 : 12,
+                height: 1.2,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? c.accent : c.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact desktop account menu button exposing the signed-in email and
+/// destructive "Delete Account" action without disturbing the top command bar.
+class _DesktopAccountMenuButton extends StatelessWidget {
+  final String? email;
+  final VoidCallback onSignOut;
+  final VoidCallback onDeleteAccount;
+
+  const _DesktopAccountMenuButton({
+    required this.email,
+    required this.onSignOut,
+    required this.onDeleteAccount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+
+    return PopupMenuButton<String>(
+      padding: EdgeInsets.zero,
+      tooltip: email?.isNotEmpty == true ? email! : s.accountMenuTooltip,
+      offset: const Offset(0, 38),
+      onSelected: (value) {
+        if (value == 'signout') onSignOut();
+        if (value == 'delete_account') onDeleteAccount();
+      },
+      itemBuilder: (_) => [
+        if (email != null && email!.isNotEmpty) ...[
+          PopupMenuItem<String>(
+            enabled: false,
+            height: 34,
+            child: Row(
+              children: [
+                Icon(Icons.alternate_email_rounded, size: 14, color: c.textMuted),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    email!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(),
+        ],
+        PopupMenuItem<String>(
+          value: 'signout',
+          child: Row(
+            children: [
+              Icon(Icons.logout_rounded, size: 16, color: c.textSecondary),
+              const SizedBox(width: 10),
+              Text(
+                s.signOutConfirm,
+                style: TextStyle(fontSize: 13.5, color: c.textPrimary),
+              ),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: 'delete_account',
+          child: Row(
+            children: [
+              Icon(Icons.delete_forever_outlined, size: 16, color: c.destructive),
+              const SizedBox(width: 10),
+              Text(
+                s.deleteAccount,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.destructive,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: HoverInteractive(
+          builder: (context, hovered, _) => AnimatedContainer(
+            duration: AppMotion.fast,
+            curve: AppMotion.curve,
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: hovered ? c.surfaceHover : Colors.transparent,
+              borderRadius: BorderRadius.circular(8.5),
+              border: Border.all(
+                color: hovered ? c.border : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            child: Icon(
+              Icons.manage_accounts_outlined,
+              size: 17,
+              color: hovered ? c.textPrimary : c.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Two-step confirmation dialog for permanent account & data deletion.
+class _DeleteAccountDialog extends StatefulWidget {
+  final String email;
+
+  const _DeleteAccountDialog({required this.email});
+
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  int _step = 0; // 0: initial warning, 1: final explicit confirmation
+  bool _confirmedCheck = false;
+  bool _deleting = false;
+  String? _error;
+
+  Future<void> _executeDelete() async {
+    if (_deleting || !_confirmedCheck) return;
+    setState(() {
+      _deleting = true;
+      _error = null;
+    });
+
+    try {
+      await appProviderOf(context).deleteAccount();
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        final s = AppStrings.read(context);
+        setState(() {
+          _error = FirebaseService.formatAuthError(e, s);
+          _deleting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 21,
+            color: c.destructive,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              _step == 0 ? s.deleteAccountStep1Title : s.deleteAccountStep2Title,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: c.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_step == 0)
+              Text(
+                s.deleteAccountStep1Body(widget.email),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: c.textSecondary,
+                  height: 1.55,
+                ),
+              )
+            else ...[
+              Text(
+                s.deleteAccountStep2Body,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: c.textSecondary,
+                  height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 14),
+              InkWell(
+                onTap: _deleting
+                    ? null
+                    : () => setState(() {
+                          _confirmedCheck = !_confirmedCheck;
+                          _error = null;
+                        }),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _confirmedCheck
+                          ? c.destructive.withValues(alpha: 0.45)
+                          : c.border,
+                      width: 1,
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: Checkbox(
+                          value: _confirmedCheck,
+                          activeColor: c.destructive,
+                          onChanged: _deleting
+                              ? null
+                              : (val) => setState(() {
+                                    _confirmedCheck = val ?? false;
+                                    _error = null;
+                                  }),
+                        ),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          s.deleteAccountCheckboxLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: c.textPrimary,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.destructiveSoft,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: c.destructive.withValues(alpha: 0.35),
+                      width: 1,
+                    ),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: c.destructive,
+                      fontWeight: FontWeight.w500,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+      actions: _step == 0
+          ? [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => setState(() => _step = 1),
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.destructive,
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(s.continueAction),
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: _deleting
+                    ? null
+                    : () => setState(() {
+                          _step = 0;
+                          _confirmedCheck = false;
+                          _error = null;
+                        }),
+                child: Text(s.backAction),
+              ),
+              FilledButton(
+                onPressed: (_deleting || !_confirmedCheck)
+                    ? null
+                    : _executeDelete,
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.destructive,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: c.destructive.withValues(alpha: 0.35),
+                  disabledForegroundColor: Colors.white.withValues(alpha: 0.8),
+                ),
+                child: _deleting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(s.deleteAccountConfirmButton),
+              ),
+            ],
+    );
+  }
+}
+
+class _DateFilterTag extends StatelessWidget {
+  final AppProvider provider;
+
+  const _DateFilterTag({required this.provider});
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _label(AppStrings s) {
+    final mode = provider.dateFilterMode;
+    final p = provider.primaryDate;
+    final sec = provider.secondaryDate;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    String fmt(DateTime d) {
+      if (_isSameDay(d, today)) return s.today;
+      if (_isSameDay(d, today.subtract(const Duration(days: 1)))) return s.yesterday;
+      return s.formatShortDate(d);
+    }
+
+    switch (mode) {
+      case DateFilterMode.onDay:
+        return p != null ? fmt(p) : '';
+      case DateFilterMode.before:
+        return p != null ? s.dateOnOrBefore(fmt(p)) : '';
+      case DateFilterMode.after:
+        return p != null ? s.dateOnOrAfter(fmt(p)) : '';
+      case DateFilterMode.range:
+        final start = (p != null && sec != null && p.isBefore(sec)) ? p : (sec ?? p);
+        final end = (p != null && sec != null && p.isBefore(sec)) ? sec : (p ?? sec);
+        return '${start != null ? fmt(start) : ''} – ${end != null ? fmt(end) : ''}';
+      case DateFilterMode.none:
+        return '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final label = _label(s);
+    if (label.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.only(left: 9, right: 6, top: 3, bottom: 3),
+      decoration: BoxDecoration(
+        color: c.accentSoft,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.accent.withValues(alpha: 0.35), width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: c.accent,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          GestureDetector(
+            onTap: provider.clearDateFilter,
+            child: Icon(Icons.close_rounded, size: 13.5, color: c.accent),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SyncNoticeBanner extends StatelessWidget {
+  final String message;
+
+  const _SyncNoticeBanner({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: c.destructiveSoft,
+        border: Border(bottom: BorderSide(color: c.destructive.withValues(alpha: 0.25))),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.cloud_off_rounded, size: 15, color: c.destructive),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: c.destructive,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EditorialEmptyState extends StatelessWidget {
+  final bool hasFilters;
+  final String activeType;
+  final VoidCallback onNew;
+  final VoidCallback onClearFilters;
+
+  const _EditorialEmptyState({
+    required this.hasFilters,
+    required this.activeType,
+    required this.onNew,
+    required this.onClearFilters,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 64),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: c.border, width: 1),
+                ),
+                child: Icon(
+                  hasFilters ? Icons.search_off_rounded : Icons.edit_note_rounded,
+                  size: 22,
+                  color: c.textMuted,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                hasFilters
+                    ? s.noMatchingEntriesTitle
+                    : s.emptyCategoryTitle(activeType),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.25,
+                  color: c.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                hasFilters
+                    ? s.noMatchingEntriesBody
+                    : s.emptyCategoryBody(activeType),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: c.textMuted,
+                  height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 18),
+              if (hasFilters)
+                OutlinedButton(
+                  onPressed: onClearFilters,
+                  child: Text(s.clearFilters),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: onNew,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(s.addFirstEntry),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

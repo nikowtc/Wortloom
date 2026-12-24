@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:palabra/l10n/app_strings.dart';
 import 'package:palabra/providers/app_provider.dart';
+import 'package:palabra/theme/app_motion.dart';
 import 'package:palabra/theme/app_theme.dart';
 
-/// Discord-style date filter dialog with single-date and range modes.
+/// Editorial date filter dialog supporting single-day, before/after, and range filters.
 class DateFilterDialog extends StatefulWidget {
   const DateFilterDialog({super.key});
 
@@ -12,155 +13,156 @@ class DateFilterDialog extends StatefulWidget {
 }
 
 class _DateFilterDialogState extends State<DateFilterDialog> {
-  bool _range = false;
+  late bool _range;
   DateTime? _singleDate;
   DateFilterMode _singleMode = DateFilterMode.onDay;
   DateTime? _rangeStart;
   DateTime? _rangeEnd;
 
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
     final provider = appProviderOf(context);
-    final surface = AppTheme.cardCollapsedColor(context);
-    final border = AppTheme.cardBorderCollapsedColor(context);
-    final active = provider.dateFilterMode != DateFilterMode.none;
+    final mode = provider.dateFilterMode;
+    _range = mode == DateFilterMode.range;
+    if (_range) {
+      _rangeStart = provider.primaryDate;
+      _rangeEnd = provider.secondaryDate;
+    } else if (mode != DateFilterMode.none) {
+      _singleDate = provider.primaryDate;
+      _singleMode = mode;
+    } else {
+      final now = DateTime.now();
+      _singleDate = DateTime(now.year, now.month, now.day);
+    }
+  }
 
-    final hasAny = _range
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final provider = appProviderOf(context);
+    final hasActiveFilter = provider.dateFilterMode != DateFilterMode.none;
+
+    final canApply = _range
         ? (_rangeStart != null || _rangeEnd != null)
         : (_singleDate != null);
 
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.85,
+          maxWidth: 420,
+          maxHeight: MediaQuery.of(context).size.height * 0.86,
         ),
         child: Container(
-          width: 420,
           decoration: BoxDecoration(
-            color: surface,
-            border: Border.all(color: border, width: 1),
-            borderRadius: BorderRadius.circular(14),
+            color: c.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: c.border, width: 1),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Header
-              Container(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-                decoration: BoxDecoration(
-                  color: AppTheme.activeNavColor(context),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(13)),
-                ),
-                child: const Row(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 16, 14, 12),
+                child: Row(
                   children: [
-                    Icon(Icons.calendar_today, size: 20, color: Color(0xFF6366F1)),
-                    SizedBox(width: 10),
+                    Icon(Icons.calendar_today_outlined, size: 17, color: c.accent),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Tarih Filtresi',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        s.dateFilterTitle,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                          color: c.textPrimary,
+                        ),
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: Icon(Icons.close_rounded, size: 19, color: c.textMuted),
+                      tooltip: s.close,
                     ),
                   ],
                 ),
               ),
+              Container(height: 1, color: c.divider),
 
-              // Scrollable content
-              Expanded(
+              // Body
+              Flexible(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(22, 16, 22, 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Filtre Türü',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9CA3AF)),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                      // Filter type selector
+                      Row(
                         children: [
-                          _ModePill(
-                            label: 'Tek Tarih',
+                          _ChoiceChip(
+                            label: s.singleDate,
                             selected: !_range,
                             onTap: () => setState(() => _range = false),
                           ),
-                          _ModePill(
-                            label: 'Tarih Aralığı',
+                          const SizedBox(width: 8),
+                          _ChoiceChip(
+                            label: s.dateRange,
                             selected: _range,
                             onTap: () => setState(() => _range = true),
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
-                      if (!_range) _buildSingleDateSection()
-                      else _buildRangeSection(),
-                      const SizedBox(height: 16),
-                      if (active)
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton(
-                            onPressed: () {
-                              provider.clearDateFilter();
-                              Navigator.of(context).pop();
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppTheme.destructiveColor(),
-                              side: BorderSide(color: AppTheme.destructiveColor().withValues(alpha: 0.5), width: 1),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            child: const Text('Filtreyi Temizle', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          ),
-                        ),
-                      const SizedBox(height: 10),
-                      const SizedBox(height: 18),
+                      AnimatedSwitcher(
+                        duration: AppMotion.fast,
+                        switchInCurve: AppMotion.curve,
+                        switchOutCurve: AppMotion.exitCurve,
+                        child: !_range
+                            ? KeyedSubtree(
+                                key: const ValueKey('single'),
+                                child: _buildSingleDateSection(c, s),
+                              )
+                            : KeyedSubtree(
+                                key: const ValueKey('range'),
+                                child: _buildRangeSection(c, s),
+                              ),
+                      ),
                     ],
                   ),
                 ),
               ),
 
-              // Sticky footer: Uygula (apply) + Kapat (close).
-              SizedBox(
-                width: double.infinity,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+              Container(height: 1, color: c.divider),
+
+              // Footer actions
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                child: Row(
                   children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: hasAny ? () => _apply(provider) : null,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: Text(_range ? 'Aralığı Uygula' : 'Uygula'),
+                    if (hasActiveFilter)
+                      TextButton(
+                        onPressed: () {
+                          provider.clearDateFilter();
+                          Navigator.of(context).pop();
+                        },
+                        style: TextButton.styleFrom(foregroundColor: c.destructive),
+                        child: Text(s.clearDateFilter),
                       ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(s.cancel),
                     ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: surface,
-                          foregroundColor: AppTheme.primaryTextColor(context),
-                          side: BorderSide(color: border, width: 1),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.only(
-                              bottomLeft: Radius.circular(13),
-                              bottomRight: Radius.circular(13),
-                            ),
-                          ),
-                        ),
-                        child: const Text('Kapat', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: canApply ? () => _apply(provider) : null,
+                      child: Text(_range ? s.applyRange : s.apply),
                     ),
-                    const SizedBox(height: 10),
                   ],
                 ),
               ),
@@ -171,42 +173,54 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
     );
   }
 
-  Widget _buildSingleDateSection() {
+  Widget _buildSingleDateSection(PalabraColors c, AppStrings s) {
     final now = DateTime.now();
+    final safeInitial = (_singleDate != null && !_singleDate!.isAfter(now))
+        ? _singleDate!
+        : now;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CalendarDatePicker(
-          initialDate: _singleDate ?? now,
-          firstDate: DateTime(2024),
-          lastDate: now,
-          onDateChanged: (d) => setState(() => _singleDate = d),
+        Container(
+          decoration: BoxDecoration(
+            color: c.canvas,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.border, width: 1),
+          ),
+          child: CalendarDatePicker(
+            initialDate: safeInitial,
+            firstDate: DateTime(2024),
+            lastDate: now,
+            onDateChanged: (d) => setState(() => _singleDate = d),
+          ),
         ),
-        const SizedBox(height: 12),
-        const Text(
-          'Bu tarih için işlem',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9CA3AF)),
+        const SizedBox(height: 16),
+        Text(
+          s.comparison,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: c.textMuted,
+          ),
         ),
         const SizedBox(height: 8),
         Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: 7,
+          runSpacing: 7,
           children: [
-            _SingleModePill(
-              label: 'Bu tarih boyunca',
-              mode: DateFilterMode.onDay,
+            _ChoiceChip(
+              label: s.onlyThisDay,
               selected: _singleMode == DateFilterMode.onDay,
               onTap: () => setState(() => _singleMode = DateFilterMode.onDay),
             ),
-            _SingleModePill(
-              label: 'Bu tarihten önce',
-              mode: DateFilterMode.before,
+            _ChoiceChip(
+              label: s.thisDayAndBefore,
               selected: _singleMode == DateFilterMode.before,
               onTap: () => setState(() => _singleMode = DateFilterMode.before),
             ),
-            _SingleModePill(
-              label: 'Bu tarihten sonra',
-              mode: DateFilterMode.after,
+            _ChoiceChip(
+              label: s.thisDayAndAfter,
               selected: _singleMode == DateFilterMode.after,
               onTap: () => setState(() => _singleMode = DateFilterMode.after),
             ),
@@ -216,23 +230,28 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
     );
   }
 
-  Widget _buildRangeSection() {
+  Widget _buildRangeSection(PalabraColors c, AppStrings s) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text(
+          s.rangeDescription,
+          style: TextStyle(fontSize: 13, color: c.textSecondary),
+        ),
+        const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
-              child: _RangeDateButton(
-                label: 'Başlangıç',
+              child: _RangeField(
+                label: s.startDate,
                 date: _rangeStart,
                 onTap: () => _pickRangeDate(context, true),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
-              child: _RangeDateButton(
-                label: 'Bitiş',
+              child: _RangeField(
+                label: s.endDate,
                 date: _rangeEnd,
                 onTap: () => _pickRangeDate(context, false),
               ),
@@ -243,17 +262,20 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
     );
   }
 
-  Future<void> _pickRangeDate(BuildContext context, bool start) async {
+  Future<void> _pickRangeDate(BuildContext context, bool isStart) async {
+    final provider = appProviderOf(context);
+    final now = DateTime.now();
+    final initial = (isStart ? _rangeStart : _rangeEnd) ?? now;
     final picked = await showDatePicker(
       context: context,
-      initialDate: (start ? _rangeStart : _rangeEnd) ?? DateTime.now(),
+      initialDate: initial.isAfter(now) ? now : initial,
       firstDate: DateTime(2024),
-      lastDate: DateTime.now(),
-      locale: const Locale('tr', 'TR'),
+      lastDate: now,
+      locale: provider.materialLocale,
     );
     if (picked != null && mounted) {
       setState(() {
-        if (start) {
+        if (isStart) {
           _rangeStart = picked;
         } else {
           _rangeEnd = picked;
@@ -278,73 +300,44 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
   }
 }
 
-class _ModePill extends StatelessWidget {
+class _ChoiceChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
 
-  const _ModePill({required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final surface = AppTheme.cardCollapsedColor(context);
-    final border = AppTheme.cardBorderCollapsedColor(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF6366F1).withValues(alpha: 0.15) : surface,
-          border: Border.all(color: selected ? const Color(0xFF6366F1) : border, width: 1),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: selected ? const Color(0xFF6366F1) : AppTheme.primaryTextColor(context),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SingleModePill extends StatelessWidget {
-  final String label;
-  final DateFilterMode mode;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SingleModePill({
+  const _ChoiceChip({
     required this.label,
-    required this.mode,
     required this.selected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final c = PalabraColors.of(context);
+    return HoverInteractive(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF6366F1).withValues(alpha: 0.15) : Colors.transparent,
-          border: Border.all(color: selected ? const Color(0xFF6366F1) : AppTheme.cardBorderCollapsedColor(context), width: 1),
-          borderRadius: BorderRadius.circular(8),
+          color: selected
+              ? c.accentSoft
+              : (hovered ? c.surfaceHover : c.surfaceSubtle),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected
+                ? c.accent.withValues(alpha: 0.45)
+                : (hovered ? c.borderStrong : c.border),
+            width: 1,
+          ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 11.5,
+            fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: selected ? const Color(0xFF6366F1) : AppTheme.primaryTextColor(context),
+            color: selected ? c.accent : c.textSecondary,
           ),
         ),
       ),
@@ -352,25 +345,61 @@ class _SingleModePill extends StatelessWidget {
   }
 }
 
-class _RangeDateButton extends StatelessWidget {
+class _RangeField extends StatelessWidget {
   final String label;
   final DateTime? date;
   final VoidCallback onTap;
 
-  const _RangeDateButton({required this.label, required this.date, required this.onTap});
+  const _RangeField({
+    required this.label,
+    required this.date,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final text = date != null ? DateFormat('d MMM yyyy', 'tr_TR').format(date!) : label;
-    return OutlinedButton(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppTheme.primaryTextColor(context),
-        side: BorderSide(color: AppTheme.cardBorderCollapsedColor(context), width: 1),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    final c = PalabraColors.of(context);
+    final s = AppStrings.of(context);
+    final formatted =
+        date != null ? s.formatFullDate(date!) : s.selectDatePlaceholder;
+
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.curve,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: hovered ? c.surfaceHover : c.inputFill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: hovered ? c.borderStrong : c.border,
+            width: 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: c.textMuted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              formatted,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: date != null ? c.textPrimary : c.textMuted,
+              ),
+            ),
+          ],
+        ),
       ),
-      child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
     );
   }
 }

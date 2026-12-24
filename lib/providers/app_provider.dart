@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:palabra/models/entry_model.dart';
 import 'package:palabra/services/firebase_service.dart';
+import 'package:palabra/services/guest_storage_service.dart';
 import 'package:palabra/theme/app_theme.dart';
 import 'package:palabra/utils/text_normalizer.dart';
 import 'package:provider/provider.dart';
@@ -10,38 +13,105 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum DateFilterMode { none, onDay, before, after, range }
 
+enum SyncErrorKind { authVerifyFailed, offlineCache }
+
+/// Lightweight, immutable counter snapshot for displaying user progress
+/// without forcing repeated O(N) list scans in widget build methods.
+@immutable
+class EntryStats {
+  final int totalAll;
+  final int totalWordsAll;
+  final int totalDe;
+  final int totalEn;
+  final int totalEs;
+  final int activeLanguageTotal;
+  final int activeWords;
+  final int activeGrammar;
+  final int activeSentences;
+  final int todayCount;
+
+  const EntryStats({
+    this.totalAll = 0,
+    this.totalWordsAll = 0,
+    this.totalDe = 0,
+    this.totalEn = 0,
+    this.totalEs = 0,
+    this.activeLanguageTotal = 0,
+    this.activeWords = 0,
+    this.activeGrammar = 0,
+    this.activeSentences = 0,
+    this.todayCount = 0,
+  });
+
+  int countForType(String type) {
+    switch (type) {
+      case 'grammar':
+        return activeGrammar;
+      case 'sentence':
+        return activeSentences;
+      default:
+        return activeWords;
+    }
+  }
+}
+
 /// Central state for the Palabra notebook app.
 ///
-/// Holds the full entries stream (fetched once from Firestore) and performs
-/// all language / tab / tag / search / date filtering in-memory so switching
-/// is instantaneous and no Firestore composite indexes are required.
+/// Supports two storage backends transparently:
+/// - **Authenticated (Firebase)**: streams `users/{uid}/entries` from Cloud Firestore.
+/// - **Guest mode (Local)**: stores entries as JSON in [SharedPreferences] with zero Firestore calls.
+///
+/// All language / category / tag / search / date filtering is performed in-memory
+/// with memoized caches so switching is instantaneous.
 class AppProvider extends ChangeNotifier {
-  AppProvider(this._firebase) {
+  AppProvider(this._firebase, [GuestStorageService? guestStorage])
+      : _guestStorage = guestStorage ?? GuestStorageService.instance {
     _init();
   }
 
   final FirebaseService _firebase;
+  final GuestStorageService _guestStorage;
 
   SharedPreferences? _prefs;
+  bool _disposed = false;
 
-  // ---- Auth ----
+  // Cached ThemeData instances so non-theme notifyListeners() calls never
+  // rebuild MaterialApp's theme tree.
+  final ThemeData _lightTheme = AppTheme.lightTheme();
+  final ThemeData _darkTheme = AppTheme.darkTheme();
+
+  // ---- Auth & Session ----
   bool _isLoading = true;
   bool _isAuthenticated = false;
+  bool _isEmailVerified = false;
+  bool _isGuest = false;
+  String? _userEmail;
+  SyncErrorKind? _syncErrorKind;
+
   bool get isLoading => _isLoading;
   bool get isAuthenticated => _isAuthenticated;
+  bool get isEmailVerified => _isEmailVerified;
+  bool get isGuest => _isGuest;
+  bool get needsEmailVerification =>
+      _isAuthenticated && !_isGuest && !_isEmailVerified;
+  bool get hasSession =>
+      _isGuest || (_isAuthenticated && _isEmailVerified);
+  String? get userEmail => _userEmail;
+  SyncErrorKind? get syncErrorKind => _syncErrorKind;
 
   // ---- Entries ----
-  List<EntryModel> _allEntries = [];
-  List<EntryModel> get allEntries => _allEntries;
+  List<EntryModel> _allEntries = const [];
+  List<EntryModel> get allEntries => UnmodifiableListView<EntryModel>(_allEntries);
 
+  StreamSubscription<User?>? _authSub;
   StreamSubscription<List<EntryModel>>? _entriesSub;
 
   // ---- Filters ----
   String _activeType = 'word'; // 'word' | 'grammar' | 'sentence'
   String get activeType => _activeType;
 
-  final Set<String> _activeTags = {};
-  Set<String> get activeTags => _activeTags;
+  final Set<String> _activeTags = <String>{};
+  Set<String> get activeTags => UnmodifiableSetView<String>(_activeTags);
 
   String _query = '';
   String get query => _query;
@@ -55,150 +125,445 @@ class AppProvider extends ChangeNotifier {
   DateTime? get primaryDate => _primaryDate;
   DateTime? get secondaryDate => _secondaryDate;
 
-  String _language = 'de'; // 'de' | 'en'
+  // ---- Study Language ('de' | 'en' | 'es') ----
+  String _language = 'de';
   String get language => _language;
 
+  // ---- App UI Language ('tr' | 'en') ----
+  String _uiLocale = 'tr';
+  String get uiLocale => _uiLocale;
+  Locale get materialLocale =>
+      _uiLocale == 'en' ? const Locale('en', 'US') : const Locale('tr', 'TR');
+
+  // ---- Theme ----
   bool _themeDark = false;
   bool get themeDark => _themeDark;
+  ThemeData get theme => _themeDark ? _darkTheme : _lightTheme;
 
-  ThemeData get theme => _themeDark ? AppTheme.darkTheme() : AppTheme.lightTheme();
+  // ---- Memoized Derived Caches ----
+  List<EntryModel>? _cachedFiltered;
+  List<String>? _cachedActiveTabTags;
+  EntryStats? _cachedStats;
 
-  // ---- Derived filtered list (respects language, type, tags, search, date) ----
+  void _invalidateFilterCache() {
+    _cachedFiltered = null;
+  }
+
+  void _invalidateAllCaches() {
+    _cachedFiltered = null;
+    _cachedActiveTabTags = null;
+    _cachedStats = null;
+  }
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  /// Lightweight summary counts across languages and active categories.
+  EntryStats get stats {
+    if (_cachedStats != null) return _cachedStats!;
+
+    final now = DateTime.now();
+    final todayYear = now.year;
+    final todayMonth = now.month;
+    final todayDay = now.day;
+
+    var totalWordsAll = 0;
+    var totalDe = 0;
+    var totalEn = 0;
+    var totalEs = 0;
+    var activeWords = 0;
+    var activeGrammar = 0;
+    var activeSentences = 0;
+    var todayCount = 0;
+
+    for (final e in _allEntries) {
+      if (e.type == 'word') totalWordsAll++;
+
+      if (e.language == 'de') {
+        totalDe++;
+      } else if (e.language == 'es') {
+        totalEs++;
+      } else {
+        totalEn++;
+      }
+
+      if (e.createdAt.year == todayYear &&
+          e.createdAt.month == todayMonth &&
+          e.createdAt.day == todayDay) {
+        todayCount++;
+      }
+
+      if (e.language == _language) {
+        switch (e.type) {
+          case 'grammar':
+            activeGrammar++;
+            break;
+          case 'sentence':
+            activeSentences++;
+            break;
+          default:
+            activeWords++;
+            break;
+        }
+      }
+    }
+
+    _cachedStats = EntryStats(
+      totalAll: _allEntries.length,
+      totalWordsAll: totalWordsAll,
+      totalDe: totalDe,
+      totalEn: totalEn,
+      totalEs: totalEs,
+      activeLanguageTotal: activeWords + activeGrammar + activeSentences,
+      activeWords: activeWords,
+      activeGrammar: activeGrammar,
+      activeSentences: activeSentences,
+      todayCount: todayCount,
+    );
+    return _cachedStats!;
+  }
+
+  /// Derived filtered list respecting language, category, tags, search, and date.
   List<EntryModel> get filteredEntries {
-    var result = _allEntries
-        .where((e) => e.language == _language && e.type == _activeType)
-        .toList();
+    if (_cachedFiltered != null) return _cachedFiltered!;
 
-    // Multi-tag AND filtering
-    if (_activeTags.isNotEmpty) {
-      result = result.where((e) => _activeTags.every((t) => e.tags.contains(t))).toList();
-    }
+    final normalizedQuery = _query.trim().isNotEmpty
+        ? TextNormalizer.normalize(_query.trim())
+        : '';
 
-    // Accent/umlaut-insensitive search against searchKey and tags
-    if (_query.isNotEmpty) {
-      final q = TextNormalizer.normalize(_query);
-      result = result.where((e) {
-        final key = TextNormalizer.normalize(e.searchKey);
-        if (key.contains(q)) return true;
-        return e.tags.any((t) => TextNormalizer.normalize(t).contains(q));
-      }).toList();
-    }
-
-    // Calendar date filter (mode-based)
-    if (_dateFilterMode != DateFilterMode.none && _primaryDate != null) {
+    DateTime? lo;
+    DateTime? hi;
+    final hasDateFilter = _dateFilterMode != DateFilterMode.none && _primaryDate != null;
+    if (hasDateFilter) {
       final p = _primaryDate!;
-      final start = _primaryDate!;
-      final end = _secondaryDate != null ? _secondaryDate! : p;
-      final lo = start.isBefore(end) ? start : end;
-      final hi = end.isAfter(start) ? end : start;
+      final end = _secondaryDate ?? p;
+      lo = p.isBefore(end) ? p : end;
+      hi = end.isAfter(p) ? end : p;
+    }
 
-      result = result.where((e) {
+    final result = <EntryModel>[];
+    for (final e in _allEntries) {
+      if (e.language != _language || e.type != _activeType) continue;
+
+      // Multi-tag AND filtering
+      if (_activeTags.isNotEmpty && !_activeTags.every(e.tags.contains)) {
+        continue;
+      }
+
+      // Accent/umlaut-insensitive search against pre-normalized searchKey and tags
+      if (normalizedQuery.isNotEmpty) {
+        final inKey = e.searchKey.contains(normalizedQuery);
+        final inTags = !inKey &&
+            e.tags.any((t) => TextNormalizer.normalize(t).contains(normalizedQuery));
+        if (!inKey && !inTags) continue;
+      }
+
+      // Calendar date filter
+      if (hasDateFilter) {
+        final p = _primaryDate!;
         final entryDay = DateTime(e.createdAt.year, e.createdAt.month, e.createdAt.day);
+        bool matchesDate;
         switch (_dateFilterMode) {
           case DateFilterMode.none:
-            return true;
+            matchesDate = true;
+            break;
           case DateFilterMode.onDay:
-            return entryDay == p;
+            matchesDate = entryDay == p;
+            break;
           case DateFilterMode.before:
-            return !entryDay.isAfter(p);
+            matchesDate = !entryDay.isAfter(p);
+            break;
           case DateFilterMode.after:
-            return !entryDay.isBefore(p);
+            matchesDate = !entryDay.isBefore(p);
+            break;
           case DateFilterMode.range:
-            return !entryDay.isBefore(lo) && !entryDay.isAfter(hi);
+            matchesDate = !entryDay.isBefore(lo!) && !entryDay.isAfter(hi!);
+            break;
         }
-      }).toList();
+        if (!matchesDate) continue;
+      }
+
+      result.add(e);
     }
 
-    return result;
+    _cachedFiltered = List<EntryModel>.unmodifiable(result);
+    return _cachedFiltered!;
   }
 
-  /// Unique hashtags belonging to the currently active language + category's
-  /// entries (after search/date filtering, so the chip pool reflects the visible set).
-  List<String> get activeTagPool {
-    final tags = <String>{};
-    for (final e in filteredEntries) {
-      tags.addAll(e.tags);
-    }
-    return tags.toList()..sort();
-  }
-
-  /// All unique lowercase tags across entries of the active language + category,
-  /// computed dynamically from `_allEntries`. Used by the sidebar tag list so
-  /// newly created hashtags appear immediately.
+  /// All unique tags across entries of the active language + category.
   List<String> get activeTabTags {
+    if (_cachedActiveTabTags != null) return _cachedActiveTabTags!;
     final tags = <String>{};
     for (final e in _allEntries) {
       if (e.language == _language && e.type == _activeType) {
         tags.addAll(e.tags);
       }
     }
-    return tags.toList()..sort();
+    final sorted = tags.toList()..sort();
+    _cachedActiveTabTags = List<String>.unmodifiable(sorted);
+    return _cachedActiveTabTags!;
   }
 
+  bool get hasActiveFilters =>
+      _query.trim().isNotEmpty ||
+      _activeTags.isNotEmpty ||
+      _dateFilterMode != DateFilterMode.none;
+
   Future<void> _init() async {
-    _prefs = await SharedPreferences.getInstance();
-    _themeDark = _prefs?.getBool('theme_dark') ?? false;
-    _language = _prefs?.getString('app_language') ?? 'de';
+    var savedGuestMode = false;
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      _themeDark = _prefs?.getBool('theme_dark') ?? false;
+      final savedLang = _prefs?.getString('app_language');
+      _language = EntryModel.sanitizeLanguage(savedLang);
+      final savedUiLocale = _prefs?.getString('ui_locale');
+      _uiLocale = (savedUiLocale == 'en') ? 'en' : 'tr';
+      savedGuestMode = await _guestStorage.isGuestModeActive(_prefs);
+    } catch (e) {
+      debugPrint('Palabra: SharedPreferences unavailable: $e');
+    }
 
-    await _firebase.ensureFirestoreSettings();
+    if (_disposed) return;
 
-    _firebase.authStateChanges.listen((user) async {
-      _isAuthenticated = user != null;
-      if (user != null) {
-        _listenEntries();
-      } else {
-        _entriesSub?.cancel();
-        _allEntries = [];
-      }
+    // If user previously entered Guest mode, restore immediately without touching Firestore.
+    if (savedGuestMode && _firebase.currentUser == null) {
+      _isGuest = true;
+      _isAuthenticated = false;
+      _isEmailVerified = false;
+      _userEmail = null;
+      _syncErrorKind = null;
+      _allEntries = _guestStorage.loadEntries(_prefs);
+      _invalidateAllCaches();
       _isLoading = false;
-      notifyListeners();
-    });
+      _safeNotify();
+    }
+
+    _authSub = _firebase.authStateChanges.listen(
+      (user) async {
+        if (user != null) {
+          // Real Firebase sign-in supersedes guest mode.
+          if (_isGuest) {
+            _isGuest = false;
+            await _guestStorage.setGuestModeActive(_prefs, false);
+          }
+
+          _isAuthenticated = true;
+          _isEmailVerified = user.emailVerified;
+          _userEmail = user.email;
+          _syncErrorKind = null;
+
+          if (_isEmailVerified) {
+            await _firebase.ensureFirestoreSettings();
+            if (_disposed) return;
+            _listenEntries();
+          } else {
+            await _entriesSub?.cancel();
+            _entriesSub = null;
+            _allEntries = const [];
+            _invalidateAllCaches();
+          }
+
+          _isLoading = false;
+          _safeNotify();
+        } else {
+          await _entriesSub?.cancel();
+          _entriesSub = null;
+          _isAuthenticated = false;
+          _isEmailVerified = false;
+          _userEmail = null;
+          _syncErrorKind = null;
+
+          if (_isGuest) {
+            _allEntries = _guestStorage.loadEntries(_prefs);
+          } else {
+            _allEntries = const [];
+          }
+          _invalidateAllCaches();
+          _isLoading = false;
+          _safeNotify();
+        }
+      },
+      onError: (Object error) {
+        debugPrint('Palabra: authStateChanges error: $error');
+        _isAuthenticated = false;
+        _isEmailVerified = false;
+        _isLoading = false;
+        if (!_isGuest) {
+          _syncErrorKind = SyncErrorKind.authVerifyFailed;
+        }
+        _safeNotify();
+      },
+    );
   }
 
   void _listenEntries() {
+    if (_isGuest || !_isEmailVerified) return;
     _entriesSub?.cancel();
-    _entriesSub = _firebase.entriesStream().listen((entries) {
-      _allEntries = entries;
-      notifyListeners();
-    });
+    _entriesSub = _firebase.entriesStream().listen(
+      (entries) {
+        _allEntries = entries;
+        _syncErrorKind = null;
+        _invalidateAllCaches();
+        _safeNotify();
+      },
+      onError: (Object error) {
+        debugPrint('Palabra: entriesStream error: $error');
+        _syncErrorKind = SyncErrorKind.offlineCache;
+        _safeNotify();
+      },
+    );
   }
 
-  // ---- Actions ----
+  // ---- Auth & Guest Actions ----
 
   Future<void> signIn(String email, String password) async {
-    _isLoading = true;
-    notifyListeners();
-    try {
-      await _firebase.signIn(email, password);
-    } catch (e) {
-      rethrow;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
+    if (_isGuest) {
+      _isGuest = false;
+      await _guestStorage.setGuestModeActive(_prefs, false);
     }
+    await _firebase.signIn(email, password);
+  }
+
+  Future<void> signUp(String email, String password) async {
+    if (_isGuest) {
+      _isGuest = false;
+      await _guestStorage.setGuestModeActive(_prefs, false);
+    }
+    await _firebase.signUp(email, password);
+  }
+
+  /// Resends the Firebase email verification link to the current user.
+  Future<void> sendVerificationEmail() async {
+    await _firebase.sendVerificationEmail();
+  }
+
+  /// Reloads the Firebase user and activates the workspace if email is verified.
+  Future<bool> checkEmailVerified() async {
+    final verified = await _firebase.reloadUser();
+    if (_disposed) return verified;
+
+    if (verified) {
+      await _firebase.ensureFirestoreSettings();
+      if (_disposed) return true;
+      _isEmailVerified = true;
+      _userEmail = _firebase.currentUser?.email ?? _userEmail;
+      _syncErrorKind = null;
+      _listenEntries();
+      _safeNotify();
+    }
+    return verified;
+  }
+
+  /// Sends a password reset email to [email].
+  Future<void> sendPasswordResetEmail(String email) async {
+    await _firebase.sendPasswordResetEmail(email);
+  }
+
+  /// Permanently deletes all user entries in Firestore and removes the Firebase
+  /// Auth account. Propagates [FirebaseAuthException] (e.g. `requires-recent-login`).
+  Future<void> deleteAccount() async {
+    if (_isGuest || !_isAuthenticated) return;
+    await _entriesSub?.cancel();
+    _entriesSub = null;
+    try {
+      await _firebase.deleteAccount();
+      _isAuthenticated = false;
+      _isEmailVerified = false;
+      _userEmail = null;
+      _syncErrorKind = null;
+      _allEntries = const [];
+      clearAllFilters();
+      _invalidateAllCaches();
+      _safeNotify();
+    } catch (_) {
+      if (!_disposed && _firebase.currentUser != null && _isEmailVerified) {
+        _listenEntries();
+      }
+      rethrow;
+    }
+  }
+
+  /// Enters offline Guest mode backed purely by local device JSON storage.
+  /// Makes zero Firestore requests.
+  Future<void> enterGuestMode() async {
+    await _entriesSub?.cancel();
+    _entriesSub = null;
+    _isGuest = true;
+    _isAuthenticated = false;
+    _isEmailVerified = false;
+    _userEmail = null;
+    _syncErrorKind = null;
+    clearAllFilters();
+    _allEntries = _guestStorage.loadEntries(_prefs);
+    _invalidateAllCaches();
+    await _guestStorage.setGuestModeActive(_prefs, true);
+    _safeNotify();
   }
 
   Future<void> signOut() async {
     _isLoading = true;
-    notifyListeners();
-    await _firebase.signOut();
-    _isLoading = false;
-    notifyListeners();
+    _safeNotify();
+    try {
+      await _entriesSub?.cancel();
+      _entriesSub = null;
+
+      if (_isGuest) {
+        _isGuest = false;
+        await _guestStorage.setGuestModeActive(_prefs, false);
+        _allEntries = const [];
+        clearAllFilters();
+        _invalidateAllCaches();
+      } else {
+        await _firebase.signOut();
+      }
+    } catch (e) {
+      debugPrint('Palabra: signOut error: $e');
+      rethrow;
+    } finally {
+      _isLoading = false;
+      _safeNotify();
+    }
   }
 
-  /// Persist the selected language ('de' | 'en') and refresh the workspace.
+  // ---- Preferences ----
+
+  /// Toggle UI localization between Turkish ('tr') and English ('en').
+  Future<void> toggleUiLocale() async {
+    await setUiLocale(_uiLocale == 'tr' ? 'en' : 'tr');
+  }
+
+  Future<void> setUiLocale(String code) async {
+    if (_uiLocale == code || (code != 'tr' && code != 'en')) return;
+    _uiLocale = code;
+    _safeNotify();
+    try {
+      await _prefs?.setString('ui_locale', code);
+    } catch (e) {
+      debugPrint('Palabra: failed saving ui_locale: $e');
+    }
+  }
+
+  /// Persist the selected study language ('de' | 'en' | 'es') and refresh the workspace.
   void setLanguage(String lang) {
-    if (_language == lang) return;
+    if (_language == lang || !EntryModel.supportedLanguages.contains(lang)) return;
     _language = lang;
     _activeTags.clear();
     _prefs?.setString('app_language', lang);
-    notifyListeners();
+    _invalidateAllCaches();
+    _safeNotify();
   }
 
   void setType(String type) {
+    if (_activeType == type) return;
+    if (type != 'word' && type != 'grammar' && type != 'sentence') return;
     _activeType = type;
     _activeTags.clear();
-    notifyListeners();
+    _cachedFiltered = null;
+    _cachedActiveTabTags = null;
+    _safeNotify();
   }
 
   void toggleTag(String tag) {
@@ -207,37 +572,77 @@ class AppProvider extends ChangeNotifier {
     } else {
       _activeTags.add(tag);
     }
-    notifyListeners();
+    _invalidateFilterCache();
+    _safeNotify();
   }
 
   void clearTags() {
+    if (_activeTags.isEmpty) return;
     _activeTags.clear();
-    notifyListeners();
+    _invalidateFilterCache();
+    _safeNotify();
   }
 
-  void setQuery(String q) => _query = q;
+  void setQuery(String q) {
+    if (_query == q) return;
+    _query = q;
+    _invalidateFilterCache();
+    _safeNotify();
+  }
 
-  DateTime _normalize(DateTime date) => DateTime(date.year, date.month, date.day);
+  void clearAllFilters() {
+    var changed = false;
+    if (_query.isNotEmpty) {
+      _query = '';
+      changed = true;
+    }
+    if (_activeTags.isNotEmpty) {
+      _activeTags.clear();
+      changed = true;
+    }
+    if (_dateFilterMode != DateFilterMode.none ||
+        _primaryDate != null ||
+        _secondaryDate != null) {
+      _dateFilterMode = DateFilterMode.none;
+      _primaryDate = null;
+      _secondaryDate = null;
+      changed = true;
+    }
+    if (changed) {
+      _invalidateFilterCache();
+      _safeNotify();
+    }
+  }
+
+  DateTime _normalizeDate(DateTime date) => DateTime(date.year, date.month, date.day);
 
   void setSingleDateFilter(DateTime date, DateFilterMode mode) {
     _dateFilterMode = mode;
-    _primaryDate = _normalize(date);
+    _primaryDate = _normalizeDate(date);
     _secondaryDate = null;
-    notifyListeners();
+    _invalidateFilterCache();
+    _safeNotify();
   }
 
   void setDateRangeFilter(DateTime first, DateTime second) {
     _dateFilterMode = DateFilterMode.range;
-    _primaryDate = _normalize(first);
-    _secondaryDate = _normalize(second);
-    notifyListeners();
+    _primaryDate = _normalizeDate(first);
+    _secondaryDate = _normalizeDate(second);
+    _invalidateFilterCache();
+    _safeNotify();
   }
 
   void clearDateFilter() {
+    if (_dateFilterMode == DateFilterMode.none &&
+        _primaryDate == null &&
+        _secondaryDate == null) {
+      return;
+    }
     _dateFilterMode = DateFilterMode.none;
     _primaryDate = null;
     _secondaryDate = null;
-    notifyListeners();
+    _invalidateFilterCache();
+    _safeNotify();
   }
 
   DateTime _today() {
@@ -257,45 +662,92 @@ class AppProvider extends ChangeNotifier {
     if (_dateFilterMode == DateFilterMode.none) {
       setSingleDateFilter(_today(), DateFilterMode.onDay);
     } else if (_primaryDate != null) {
-      setSingleDateFilter(_primaryDate!.subtract(const Duration(days: 1)), DateFilterMode.onDay);
+      setSingleDateFilter(
+        _primaryDate!.subtract(const Duration(days: 1)),
+        DateFilterMode.onDay,
+      );
     }
   }
 
   void stepDayNext() {
-    if (_dateFilterMode == DateFilterMode.none) {
-      return;
-    }
-    if (_primaryDate == null) {
-      return;
-    }
+    if (_dateFilterMode == DateFilterMode.none || _primaryDate == null) return;
     if (!_primaryDate!.isBefore(_today())) {
       clearDateFilter();
       return;
     }
-    setSingleDateFilter(_primaryDate!.add(const Duration(days: 1)), DateFilterMode.onDay);
+    setSingleDateFilter(
+      _primaryDate!.add(const Duration(days: 1)),
+      DateFilterMode.onDay,
+    );
   }
 
   Future<void> toggleTheme() async {
     _themeDark = !_themeDark;
-    await _prefs?.setBool('theme_dark', _themeDark);
-    notifyListeners();
+    _safeNotify();
+    try {
+      await _prefs?.setBool('theme_dark', _themeDark);
+    } catch (e) {
+      debugPrint('Palabra: failed saving theme preference: $e');
+    }
   }
 
+  // ---- Entry CRUD (Firestore vs Local Guest) ----
+
   Future<void> saveEntry(EntryModel entry) async {
+    if (_isGuest) {
+      final isUpdate = entry.id.trim().isNotEmpty;
+      final normalized = entry.copyWith(
+        id: isUpdate ? entry.id : _guestStorage.nextLocalId(),
+        language: EntryModel.sanitizeLanguage(entry.language),
+        searchKey: EntryModel.buildSearchKey(entry.mainText, entry.subText),
+        createdAt: isUpdate ? entry.createdAt : DateTime.now(),
+      );
+
+      final updated = List<EntryModel>.from(_allEntries);
+      if (isUpdate) {
+        final idx = updated.indexWhere((e) => e.id == normalized.id);
+        if (idx >= 0) {
+          updated[idx] = normalized;
+        } else {
+          updated.insert(0, normalized);
+        }
+      } else {
+        updated.insert(0, normalized);
+      }
+
+      updated.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _allEntries = updated;
+      _invalidateAllCaches();
+      _safeNotify();
+      await _guestStorage.persistEntries(_prefs, updated);
+      return;
+    }
+
     await _firebase.saveEntry(entry);
-    // Stream will push the update back into _allEntries automatically.
   }
 
   Future<void> deleteEntry(String id) async {
+    if (_isGuest) {
+      final updated = _allEntries.where((e) => e.id != id).toList();
+      _allEntries = updated;
+      _invalidateAllCaches();
+      _safeNotify();
+      await _guestStorage.persistEntries(_prefs, updated);
+      return;
+    }
+
     await _firebase.deleteEntry(id);
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _authSub?.cancel();
     _entriesSub?.cancel();
     super.dispose();
   }
 }
 
-/// Convenience provider builder used by MaterialApp providers.
-AppProvider appProviderOf(BuildContext context) => Provider.of<AppProvider>(context, listen: false);
+/// Convenience non-listening provider accessor.
+AppProvider appProviderOf(BuildContext context) =>
+    Provider.of<AppProvider>(context, listen: false);

@@ -1,13 +1,15 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:palabra/firebase_options.dart';
 import 'package:palabra/providers/app_provider.dart';
-import 'package:palabra/services/firebase_service.dart' as palabra_firebase;
+import 'package:palabra/screens/email_verification_screen.dart';
 import 'package:palabra/screens/home_screen.dart';
 import 'package:palabra/screens/login_screen.dart';
+import 'package:palabra/services/firebase_service.dart' as palabra_firebase;
+import 'package:palabra/theme/app_motion.dart';
+import 'package:palabra/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 void main() async {
@@ -18,20 +20,11 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // Configure Firestore persistent cache so Windows and Android both store
-  // unlimited offline data. Reads render from cache immediately (airplane mode),
-  // and writes queue locally without blocking the UI.
-  try {
-    FirebaseFirestore.instance.settings = const Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-    );
-  } catch (_) {
-    // Platforms that reject persistence settings fail safely.
-  }
-
-  // Turkish date formatting for showDatePicker / date badges.
-  await initializeDateFormatting('tr_TR', null);
+  // Date formatting symbols for both Turkish and English locales.
+  await Future.wait([
+    initializeDateFormatting('tr_TR', null),
+    initializeDateFormatting('en_US', null),
+  ]);
 
   runApp(
     ChangeNotifierProvider(
@@ -46,22 +39,118 @@ class PalabraApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<AppProvider>(
-      builder: (context, provider, child) {
+    return Selector<
+        AppProvider,
+        ({
+          bool isLoading,
+          bool hasSession,
+          bool needsEmailVerification,
+          ThemeData theme,
+          Locale locale,
+        })>(
+      selector: (_, p) => (
+        isLoading: p.isLoading,
+        hasSession: p.hasSession,
+        needsEmailVerification: p.needsEmailVerification,
+        theme: p.theme,
+        locale: p.materialLocale,
+      ),
+      builder: (context, state, _) {
+        final Widget home;
+        final String homeKey;
+        if (state.isLoading) {
+          home = const _StartupSplash();
+          homeKey = 'splash';
+        } else if (state.needsEmailVerification) {
+          home = const EmailVerificationScreen();
+          homeKey = 'verify_email';
+        } else if (state.hasSession) {
+          home = const HomeScreen();
+          homeKey = 'home';
+        } else {
+          home = const LoginScreen();
+          homeKey = 'login';
+        }
+
         return MaterialApp(
-          title: 'Palabra',
+          title: 'Wortloom',
           debugShowCheckedModeBanner: false,
-          theme: provider.theme,
+          theme: state.theme,
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          supportedLocales: const [Locale('tr', 'TR')],
-          locale: const Locale('tr', 'TR'),
-          home: provider.isAuthenticated ? const HomeScreen() : const LoginScreen(),
+          supportedLocales: const [
+            Locale('tr', 'TR'),
+            Locale('en', 'US'),
+          ],
+          locale: state.locale,
+          home: AnimatedSwitcher(
+            duration: AppMotion.normal,
+            switchInCurve: AppMotion.curve,
+            switchOutCurve: AppMotion.exitCurve,
+            child: KeyedSubtree(
+              key: ValueKey<String>(homeKey),
+              child: home,
+            ),
+          ),
         );
       },
+    );
+  }
+}
+
+/// Calm editorial splash shown briefly while session state resolves.
+class _StartupSplash extends StatelessWidget {
+  const _StartupSplash();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PalabraColors.of(context);
+    return Scaffold(
+      backgroundColor: c.canvas,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  'Wortloom',
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.8,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: c.accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: c.accent,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

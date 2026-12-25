@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:wortloom/models/entry_model.dart';
 import 'package:wortloom/services/firebase_service.dart';
@@ -87,6 +88,7 @@ class AppProvider extends ChangeNotifier {
   bool _isGuest = false;
   String? _userEmail;
   SyncErrorKind? _syncErrorKind;
+  int _guestImportSkippedCount = 0;
 
   bool get isLoading => _isLoading;
   bool get isAuthenticated => _isAuthenticated;
@@ -98,6 +100,7 @@ class AppProvider extends ChangeNotifier {
       _isGuest || (_isAuthenticated && _isEmailVerified);
   String? get userEmail => _userEmail;
   SyncErrorKind? get syncErrorKind => _syncErrorKind;
+  int get guestImportSkippedCount => _guestImportSkippedCount;
 
   // ---- Entries ----
   List<EntryModel> _allEntries = const [];
@@ -323,7 +326,9 @@ class AppProvider extends ChangeNotifier {
       _uiLocale = (savedUiLocale == 'en') ? 'en' : 'tr';
       savedGuestMode = await _guestStorage.isGuestModeActive(_prefs);
     } catch (e) {
-      debugPrint('Wortloom: SharedPreferences unavailable: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: SharedPreferences unavailable: $e');
+      }
     }
 
     if (_disposed) return;
@@ -359,6 +364,7 @@ class AppProvider extends ChangeNotifier {
             await _firebase.ensureFirestoreSettings();
             if (_disposed) return;
             _listenEntries();
+            unawaited(_importGuestEntriesIfAny());
           } else {
             await _entriesSub?.cancel();
             _entriesSub = null;
@@ -375,6 +381,7 @@ class AppProvider extends ChangeNotifier {
           _isEmailVerified = false;
           _userEmail = null;
           _syncErrorKind = null;
+          _guestImportSkippedCount = 0;
 
           if (_isGuest) {
             _allEntries = _guestStorage.loadEntries(_prefs);
@@ -387,7 +394,9 @@ class AppProvider extends ChangeNotifier {
         }
       },
       onError: (Object error) {
-        debugPrint('Wortloom: authStateChanges error: $error');
+        if (kDebugMode) {
+          debugPrint('Wortloom: authStateChanges error: $error');
+        }
         _isAuthenticated = false;
         _isEmailVerified = false;
         _isLoading = false;
@@ -410,7 +419,9 @@ class AppProvider extends ChangeNotifier {
         _safeNotify();
       },
       onError: (Object error) {
-        debugPrint('Wortloom: entriesStream error: $error');
+        if (kDebugMode) {
+          debugPrint('Wortloom: entriesStream error: $error');
+        }
         _syncErrorKind = SyncErrorKind.offlineCache;
         _safeNotify();
       },
@@ -452,9 +463,62 @@ class AppProvider extends ChangeNotifier {
       _userEmail = _firebase.currentUser?.email ?? _userEmail;
       _syncErrorKind = null;
       _listenEntries();
+      unawaited(_importGuestEntriesIfAny());
       _safeNotify();
     }
     return verified;
+  }
+
+  bool _guestImportRunning = false;
+
+  /// Moves entries created in guest mode into the verified account.
+  ///
+  /// Local guest entries are removed only after Firestore has acknowledged the
+  /// batch containing them; anything that fails (or is skipped) stays local and
+  /// is retried on the next verified sign-in. Deterministic document IDs make
+  /// retries idempotent, so no duplicate entries are created.
+  Future<void> _importGuestEntriesIfAny() async {
+    if (_guestImportRunning || _isGuest || !_isEmailVerified) return;
+    final uid = _firebase.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final pending = _guestStorage.loadEntries(_prefs);
+    if (pending.isEmpty) return;
+
+    _guestImportRunning = true;
+    try {
+      final skipped = await _firebase.importGuestEntries(
+        pending,
+        shouldContinue: () =>
+            !_disposed &&
+            !_isGuest &&
+            _isEmailVerified &&
+            _firebase.currentUser?.uid == uid,
+        onBatchCommitted: (importedIds) async {
+          final remaining = _guestStorage
+              .loadEntries(_prefs)
+              .where((e) => !importedIds.contains(e.id))
+              .toList();
+          await _guestStorage.persistEntries(_prefs, remaining);
+          if (!_disposed && _isGuest) {
+            _allEntries = remaining;
+            _invalidateAllCaches();
+            _safeNotify();
+          }
+        },
+      );
+      if (!_disposed && _firebase.currentUser?.uid == uid && !_isGuest) {
+        if (_guestImportSkippedCount != skipped) {
+          _guestImportSkippedCount = skipped;
+          _safeNotify();
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Wortloom: guest entry import failed (${e.runtimeType}); local copies kept.');
+      }
+    } finally {
+      _guestImportRunning = false;
+    }
   }
 
   /// Sends a password reset email to [email].
@@ -462,18 +526,20 @@ class AppProvider extends ChangeNotifier {
     await _firebase.sendPasswordResetEmail(email);
   }
 
-  /// Permanently deletes all user entries in Firestore and removes the Firebase
-  /// Auth account. Propagates [FirebaseAuthException] (e.g. `requires-recent-login`).
-  Future<void> deleteAccount() async {
+  /// Re-authenticates with [password], then permanently deletes all user
+  /// entries in Firestore and removes the Firebase Auth account. Propagates
+  /// [FirebaseAuthException] (e.g. `wrong-password`, `invalid-credential`).
+  Future<void> deleteAccount(String password) async {
     if (_isGuest || !_isAuthenticated) return;
     await _entriesSub?.cancel();
     _entriesSub = null;
     try {
-      await _firebase.deleteAccount();
+      await _firebase.deleteAccount(password);
       _isAuthenticated = false;
       _isEmailVerified = false;
       _userEmail = null;
       _syncErrorKind = null;
+      _guestImportSkippedCount = 0;
       _allEntries = const [];
       clearAllFilters();
       _invalidateAllCaches();
@@ -496,6 +562,7 @@ class AppProvider extends ChangeNotifier {
     _isEmailVerified = false;
     _userEmail = null;
     _syncErrorKind = null;
+    _guestImportSkippedCount = 0;
     clearAllFilters();
     _allEntries = _guestStorage.loadEntries(_prefs);
     _invalidateAllCaches();
@@ -520,7 +587,9 @@ class AppProvider extends ChangeNotifier {
         await _firebase.signOut();
       }
     } catch (e) {
-      debugPrint('Wortloom: signOut error: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: signOut error: $e');
+      }
       rethrow;
     } finally {
       _isLoading = false;
@@ -542,7 +611,9 @@ class AppProvider extends ChangeNotifier {
     try {
       await _prefs?.setString('ui_locale', code);
     } catch (e) {
-      debugPrint('Wortloom: failed saving ui_locale: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: failed saving ui_locale: $e');
+      }
     }
   }
 
@@ -687,7 +758,9 @@ class AppProvider extends ChangeNotifier {
     try {
       await _prefs?.setBool('theme_dark', _themeDark);
     } catch (e) {
-      debugPrint('Wortloom: failed saving theme preference: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: failed saving theme preference: $e');
+      }
     }
   }
 

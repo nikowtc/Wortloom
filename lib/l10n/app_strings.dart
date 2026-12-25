@@ -224,6 +224,8 @@ class AppStrings {
   String get deleteAccountCheckboxLabel => isTr
       ? 'Tüm kayıtlarımın ve hesabımın kalıcı olarak silineceğini onaylıyorum.'
       : 'I understand that my account and all my entries will be permanently deleted.';
+  String get deleteAccountPasswordLabel =>
+      isTr ? 'Onaylamak için şifrenizi girin' : 'Enter your password to confirm';
   String get deleteAccountConfirmButton =>
       isTr ? 'Hesabı Kalıcı Olarak Sil' : 'Permanently Delete Account';
   String get deleteAccountSuccess => isTr
@@ -245,6 +247,10 @@ class AppStrings {
             : 'Could not sync data. Using local offline cache.';
     }
   }
+
+  String guestImportSkippedNotice(int count) => isTr
+      ? '$count misafir kaydı boyut sınırını aştığı için aktarılamadı ve cihazda saklandı.'
+      : '$count guest ${count == 1 ? 'entry' : 'entries'} exceeded size limits and stayed on this device.';
 
   // ---- Top Bar & Navigation ----
   String get searchHintDesktop =>
@@ -375,6 +381,15 @@ class AppStrings {
   String get errMainFieldEmpty => isTr
       ? 'Lütfen ana alanı boş bırakmayın.'
       : 'Please fill in the main field.';
+  String errMainTextTooLong(int max) => isTr
+      ? 'Ana alan en fazla $max karakter olabilir.'
+      : 'Main field can be at most $max characters.';
+  String errSubTextTooLong(int max) => isTr
+      ? 'Açıklama alanı en fazla $max karakter olabilir.'
+      : 'Notes field can be at most $max characters.';
+  String errTooManyTags(int max) => isTr
+      ? 'En fazla $max etiket eklenebilir.'
+      : 'You can add at most $max tags.';
   String get errSaveFailed =>
       isTr ? 'Kaydedilirken bir hata oluştu.' : 'Failed to save entry.';
 

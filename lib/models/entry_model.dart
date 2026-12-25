@@ -7,6 +7,32 @@ import 'package:wortloom/utils/text_normalizer.dart';
 class EntryModel {
   static const List<String> supportedLanguages = ['de', 'en', 'es'];
 
+  // Size limits enforced by firestore.rules for users/{uid}/entries.
+  // Keep these values in sync with the rules file.
+  static const int maxMainTextLength = 5000;
+  static const int maxSubTextLength = 20000;
+  static const int maxSearchKeyLength = 60000;
+  static const int maxTags = 100;
+
+  /// Whether this entry's content passes the Firestore rules size limits.
+  bool get fitsCloudLimits {
+    final key = buildSearchKey(mainText, subText);
+    return mainText.isNotEmpty &&
+        mainText.length <= maxMainTextLength &&
+        subText.length <= maxSubTextLength &&
+        key.length <= maxSearchKeyLength &&
+        tags.length <= maxTags;
+  }
+
+  /// Whether [id] can be used verbatim as a Firestore document ID.
+  static bool isValidCloudDocId(String id) {
+    if (id.isEmpty || id.length > 500) return false;
+    if (id == '.' || id == '..') return false;
+    if (id.contains('/')) return false;
+    if (id.startsWith('__') && id.endsWith('__')) return false;
+    return true;
+  }
+
   final String id;
   final String language; // 'de' | 'en' | 'es' (defaults to 'de' for legacy docs)
   final String type; // 'word' | 'grammar' | 'sentence'

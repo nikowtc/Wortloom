@@ -468,6 +468,10 @@ class _DesktopEditorialLayout extends StatelessWidget {
 
         if (provider.syncErrorKind != null)
           _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
+        if (provider.guestImportSkippedCount > 0)
+          _SyncNoticeBanner(
+            message: s.guestImportSkippedNotice(provider.guestImportSkippedCount),
+          ),
 
         // 2. Scrollable editorial workspace: underline category tabs + compact tag strip + masonry grid
         Expanded(
@@ -1212,6 +1216,10 @@ class _MobileErgonomicLayout extends StatelessWidget {
 
           if (provider.syncErrorKind != null)
             _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
+          if (provider.guestImportSkippedCount > 0)
+            _SyncNoticeBanner(
+              message: s.guestImportSkippedNotice(provider.guestImportSkippedCount),
+            ),
 
           // 2. Perfectly aligned full-width search bar
           Padding(
@@ -1977,16 +1985,26 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
   bool _confirmedCheck = false;
   bool _deleting = false;
   String? _error;
+  final _passwordController = TextEditingController();
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  bool get _canDelete =>
+      !_deleting && _confirmedCheck && _passwordController.text.isNotEmpty;
 
   Future<void> _executeDelete() async {
-    if (_deleting || !_confirmedCheck) return;
+    if (!_canDelete) return;
     setState(() {
       _deleting = true;
       _error = null;
     });
 
     try {
-      await appProviderOf(context).deleteAccount();
+      await appProviderOf(context).deleteAccount(_passwordController.text);
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -2007,6 +2025,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
     final s = AppStrings.of(context);
 
     return AlertDialog(
+      scrollable: true,
       title: Row(
         children: [
           Icon(
@@ -2050,6 +2069,20 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
                   fontSize: 13.5,
                   color: c.textSecondary,
                   height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _passwordController,
+                enabled: !_deleting,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.password],
+                onChanged: (_) => setState(() => _error = null),
+                onSubmitted: (_) => _executeDelete(),
+                decoration: InputDecoration(
+                  labelText: s.deleteAccountPasswordLabel,
                 ),
               ),
               const SizedBox(height: 14),
@@ -2160,14 +2193,13 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
                     : () => setState(() {
                           _step = 0;
                           _confirmedCheck = false;
+                          _passwordController.clear();
                           _error = null;
                         }),
                 child: Text(s.backAction),
               ),
               FilledButton(
-                onPressed: (_deleting || !_confirmedCheck)
-                    ? null
-                    : _executeDelete,
+                onPressed: _canDelete ? _executeDelete : null,
                 style: FilledButton.styleFrom(
                   backgroundColor: c.destructive,
                   foregroundColor: Colors.white,

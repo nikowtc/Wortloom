@@ -8,27 +8,58 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // User-scoped notebook entries
-    match /users/{userId}/entries/{entryId} {
-      allow read, delete: if request.auth != null
+    function isVerifiedOwner(userId) {
+      return request.auth != null
         && request.auth.uid == userId
         && request.auth.token.email_verified == true;
-
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true
-        && request.resource.data.keys().hasAll(['language', 'type', 'mainText'])
-        && request.resource.data.language in ['de', 'en', 'es']
-        && request.resource.data.type in ['word', 'grammar', 'sentence']
-        && request.resource.data.mainText is string
-        && request.resource.data.mainText.size() > 0;
     }
 
-    // Optional user profile document (strictly owner-only & email verified)
+    // Exactly the fields written by the app (EntryModel.toFirestore + createdAt).
+    function entryFields() {
+      return ['language', 'type', 'mainText', 'subText', 'searchKey', 'tags', 'createdAt'];
+    }
+
+    function optionalString(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Size limits: keep in sync with EntryModel.max* constants.
+    function validEntry(data) {
+      return data.keys().hasAll(['language', 'type', 'mainText'])
+        && data.language in ['de', 'en', 'es']
+        && data.type in ['word', 'grammar', 'sentence']
+        && data.mainText is string
+        && data.mainText.size() > 0
+        && data.mainText.size() <= 5000
+        && optionalString(data, 'subText', 20000)
+        && optionalString(data, 'searchKey', 60000)
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 100));
+    }
+
+    // User-scoped notebook entries
+    match /users/{userId}/entries/{entryId} {
+      allow read, delete: if isVerifiedOwner(userId);
+
+      allow create: if isVerifiedOwner(userId)
+        && request.resource.data.keys().hasOnly(entryFields())
+        && validEntry(request.resource.data)
+        && (!('createdAt' in request.resource.data)
+            || request.resource.data.createdAt is timestamp);
+
+      // Only the changed keys are checked against the allow-list, so older
+      // documents that may carry legacy fields remain editable.
+      allow update: if isVerifiedOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(entryFields())
+        && validEntry(request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdAt'])
+            || request.resource.data.createdAt is timestamp);
+    }
+
+    // User profile document: the app never writes it, so writes are closed.
     match /users/{userId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+      allow read: if isVerifiedOwner(userId);
+      allow write: if false;
     }
 
     // Deny all other collections and legacy root paths by default

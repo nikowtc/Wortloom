@@ -51,7 +51,9 @@ class FirebaseService {
     try {
       await credential.user?.sendEmailVerification();
     } catch (e) {
-      debugPrint('Wortloom: initial sendEmailVerification failed: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: initial sendEmailVerification failed: $e');
+      }
     }
     return credential;
   }
@@ -87,25 +89,38 @@ class FirebaseService {
     await _auth.sendPasswordResetEmail(email: email.trim());
   }
 
-  /// Permanently deletes all entries under `users/{uid}/entries` (in Firestore
-  /// batches), deletes the optional `users/{uid}` profile doc, and then deletes
-  /// the Firebase Auth account.
+  /// Re-authenticates the current user with [password], then permanently
+  /// deletes all entries under `users/{uid}/entries` (in Firestore batches) and
+  /// finally deletes the Firebase Auth account.
   ///
-  /// Throws [FirebaseAuthException] (for example `requires-recent-login`) if
-  /// Firebase Auth rejects account deletion.
-  Future<void> deleteAccount() async {
+  /// Re-authentication happens BEFORE any data is touched, so a wrong password,
+  /// `requires-recent-login`, or a network failure never leaves the user with
+  /// an existing account but deleted data.
+  Future<void> deleteAccount(String password) async {
     final user = _auth.currentUser;
     if (user == null) {
       throw FirebaseAuthException(code: 'user-not-found');
     }
+    final email = user.email;
+    if (email == null || email.isEmpty) {
+      throw FirebaseAuthException(code: 'requires-recent-login');
+    }
+
+    // 1) Fresh credential check. Throws (wrong-password / invalid-credential /
+    //    too-many-requests / network-request-failed ...) without side effects.
+    await user.reauthenticateWithCredential(
+      EmailAuthProvider.credential(email: email, password: password),
+    );
 
     final uid = user.uid;
-    final userDoc = _firestore.collection('users').doc(uid);
-    final entriesCol = userDoc.collection('entries');
+    final entriesCol =
+        _firestore.collection('users').doc(uid).collection('entries');
 
-    // Batch-delete all documents under users/{uid}/entries (max 450 ops per batch
-    // to stay safely under Firestore's 500-write batch limit).
-    final snapshot = await entriesCol.get();
+    // 2) Batch-delete all documents under users/{uid}/entries (max 450 ops per
+    //    batch to stay safely under Firestore's 500-write batch limit). Read
+    //    from the server so entries missing from the local cache are included.
+    final snapshot =
+        await entriesCol.get(const GetOptions(source: Source.server));
     final docs = snapshot.docs;
     const chunkSize = 450;
     for (var i = 0; i < docs.length; i += chunkSize) {
@@ -117,17 +132,77 @@ class FirebaseService {
       await batch.commit();
     }
 
-    // Delete optional user profile document if present.
-    try {
-      final profileBatch = _firestore.batch();
-      profileBatch.delete(userDoc);
-      await profileBatch.commit();
-    } catch (e) {
-      debugPrint('Wortloom: skipped optional user doc delete: $e');
+    // 3) Delete the Firebase Auth user account. (The app never writes a
+    //    `users/{uid}` profile document, so there is nothing else to remove.)
+    await user.delete();
+  }
+
+  /// Copies local guest entries into `users/{uid}/entries` of the currently
+  /// signed-in user using server-only transactions.
+  ///
+  /// Because transactions never queue writes in Firestore's offline cache,
+  /// offline calls fail cleanly without touching local guest data or letting
+  /// unacknowledged entries be edited/deleted before local cleanup. Existing
+  /// server documents are never overwritten, so retries never create duplicates
+  /// or clobber edits.
+  ///
+  /// [onBatchCommitted] is invoked with the IDs of each chunk only after its
+  /// transaction commits on the server. Returns the number of entries skipped
+  /// because they exceed cloud limits or have an invalid document ID.
+  Future<int> importGuestEntries(
+    List<EntryModel> entries, {
+    required Future<void> Function(Set<String> importedIds) onBatchCommitted,
+    bool Function()? shouldContinue,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) {
+      throw StateError('Cannot import guest entries without an authenticated user.');
+    }
+    final collection = _firestore.collection('users').doc(uid).collection('entries');
+
+    final importable = <EntryModel>[];
+    var skippedCount = 0;
+    for (final e in entries) {
+      if (EntryModel.isValidCloudDocId(e.id) && e.fitsCloudLimits) {
+        importable.add(e);
+      } else {
+        skippedCount++;
+      }
     }
 
-    // Delete the Firebase Auth user account.
-    await user.delete();
+    const chunkSize = 50;
+    for (var i = 0; i < importable.length; i += chunkSize) {
+      if (_auth.currentUser?.uid != uid) break;
+      if (shouldContinue != null && !shouldContinue()) break;
+
+      final end = (i + chunkSize < importable.length) ? i + chunkSize : importable.length;
+      final chunk = importable.sublist(i, end);
+
+      final committedIds = await _firestore.runTransaction<Set<String>>(
+        (tx) async {
+          // Firestore requires all reads before any writes in a transaction.
+          final missing = <EntryModel>[];
+          for (final e in chunk) {
+            final snap = await tx.get(collection.doc(e.id));
+            if (!snap.exists) {
+              missing.add(e);
+            }
+          }
+          for (final e in missing) {
+            final data = e
+                .copyWith(searchKey: EntryModel.buildSearchKey(e.mainText, e.subText))
+                .toFirestore(isUpdate: true);
+            data['createdAt'] = Timestamp.fromDate(e.createdAt);
+            tx.set(collection.doc(e.id), data);
+          }
+          return chunk.map((e) => e.id).toSet();
+        },
+        timeout: const Duration(seconds: 15),
+      );
+      await onBatchCommitted(committedIds);
+    }
+
+    return skippedCount;
   }
 
   /// Maps FirebaseAuthException codes to localized, user-friendly messages.
@@ -167,7 +242,9 @@ class FirebaseService {
             try {
               entries.add(EntryModel.fromFirestore(doc.id, doc.data()));
             } catch (e) {
-              debugPrint('Wortloom: skipped malformed entry ${doc.id}: $e');
+              if (kDebugMode) {
+                debugPrint('Wortloom: skipped malformed entry ${doc.id}: $e');
+              }
             }
           }
           return entries;
@@ -204,7 +281,9 @@ class FirebaseService {
       // automatically when connectivity resumes.
       unawaited(
         writeFuture.catchError((Object e) {
-          debugPrint('Wortloom: deferred saveEntry sync failed: $e');
+          if (kDebugMode) {
+            debugPrint('Wortloom: deferred saveEntry sync failed: $e');
+          }
         }),
       );
     }
@@ -224,7 +303,9 @@ class FirebaseService {
     } on TimeoutException {
       unawaited(
         deleteFuture.catchError((Object e) {
-          debugPrint('Wortloom: deferred deleteEntry sync failed: $e');
+          if (kDebugMode) {
+            debugPrint('Wortloom: deferred deleteEntry sync failed: $e');
+          }
         }),
       );
     }

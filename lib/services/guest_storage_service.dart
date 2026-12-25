@@ -43,7 +43,9 @@ class GuestStorageService {
       result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return result;
     } catch (e) {
-      debugPrint('Wortloom: failed to decode guest entries: $e');
+      if (kDebugMode) {
+        debugPrint('Wortloom: failed to decode guest entries: $e');
+      }
       return const <EntryModel>[];
     }
   }

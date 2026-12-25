@@ -83,9 +83,16 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
       _tagFocus.requestFocus();
       return;
     }
+    if (_tags.length >= EntryModel.maxTags) {
+      final s = AppStrings.read(context);
+      setState(() => _validationError = s.errTooManyTags(EntryModel.maxTags));
+      _tagFocus.requestFocus();
+      return;
+    }
     setState(() {
       _tags.add(tag);
       _tagSet.add(tag);
+      _validationError = null;
     });
     _tagController.clear();
     _tagFocus.requestFocus();
@@ -95,30 +102,54 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
     setState(() {
       _tags.remove(tag);
       _tagSet.remove(tag);
+      _validationError = null;
     });
   }
 
-  void _commitPendingTag() {
+  bool _commitPendingTag() {
     final raw = _tagController.text.trim();
-    if (raw.isEmpty) return;
+    if (raw.isEmpty) return true;
     var tag = raw.startsWith('#') ? raw.substring(1) : raw;
     tag = tag.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
     if (tag.isNotEmpty && !tag.contains('#') && !_tagSet.contains(tag)) {
+      if (_tags.length >= EntryModel.maxTags) {
+        return false;
+      }
       _tags.add(tag);
       _tagSet.add(tag);
     }
     _tagController.clear();
+    return true;
   }
 
   Future<void> _save() async {
     final s = AppStrings.read(context);
-    _commitPendingTag();
+    if (!_commitPendingTag()) {
+      setState(() => _validationError = s.errTooManyTags(EntryModel.maxTags));
+      _tagFocus.requestFocus();
+      return;
+    }
     final main = _mainController.text.trim();
     final sub = _subController.text.trim();
 
     if (main.isEmpty) {
       setState(() => _validationError = s.errMainFieldEmpty);
       _mainFocus.requestFocus();
+      return;
+    }
+    if (main.length > EntryModel.maxMainTextLength) {
+      setState(() => _validationError = s.errMainTextTooLong(EntryModel.maxMainTextLength));
+      _mainFocus.requestFocus();
+      return;
+    }
+    if (sub.length > EntryModel.maxSubTextLength) {
+      setState(() => _validationError = s.errSubTextTooLong(EntryModel.maxSubTextLength));
+      _subFocus.requestFocus();
+      return;
+    }
+    if (_tags.length > EntryModel.maxTags) {
+      setState(() => _validationError = s.errTooManyTags(EntryModel.maxTags));
+      _tagFocus.requestFocus();
       return;
     }
 
@@ -313,6 +344,11 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
               TextField(
                 controller: _subController,
                 focusNode: _subFocus,
+                onChanged: (_) {
+                  if (_validationError != null) {
+                    setState(() => _validationError = null);
+                  }
+                },
                 style: TextStyle(
                   fontSize: 14.5,
                   color: c.textPrimary,

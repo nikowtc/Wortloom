@@ -7,23 +7,27 @@ class AppBreakpoints {
   /// Width at or above which the desktop editorial layout activates.
   static const double desktop = 820.0;
 
-  /// Width at or above which the desktop masonry grid expands from 2 to 3 columns.
+  /// Width at or above which the desktop grid expands from 2 to 3 columns.
   static const double wideDesktop = 1140.0;
 
-  /// Maximum reading/canvas width on large desktop monitors.
-  static const double maxContentWidth = 1220.0;
+  /// Balanced maximum content width on large desktop/web monitors.
+  static const double maxContentWidth = 1200.0;
 }
 
-/// Editorial & Timeless Minimalism color tokens (Warm Paper / Warm Charcoal).
+/// Editorial & Timeless Minimalism color tokens (Warm Paper / Warm Charcoal)
+/// accented strategically with Warm Amber (`#D4A373`).
 ///
-/// Inspired by Things 3, Bear, Craft, and Apple Notes:
-/// - Light mode: archival warm paper (#FAF9F6) + ink black + terracotta accent.
-/// - Dark mode: layered warm charcoal (#141413 / #1D1D1B) + warm ivory + lifted terracotta.
-/// - Zero neon gradients, zero pure #000000 backgrounds, zero heavy drop shadows.
+/// Surface hierarchy (restful, low-contrast steps with subtle 1px borders):
+/// - `canvas`: calm page backdrop
+/// - `surface`: primary card / panel layer
+/// - `surfaceElevated`: lifted/selected layer (active tabs, popovers, selected cards)
+/// - `surfaceHover`: subtle hover/focus tint shift on desktop & web
+/// - `surfaceSubtle`: recessed track, summary bar pill, quiet meta chip
 @immutable
 class WortloomColors extends ThemeExtension<WortloomColors> {
   final Color canvas;
   final Color surface;
+  final Color surfaceElevated;
   final Color surfaceHover;
   final Color surfaceSubtle;
   final Color inputFill;
@@ -34,7 +38,9 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
   final Color textSecondary;
   final Color textMuted;
   final Color accent;
+  final Color accentText;
   final Color accentSoft;
+  final Color accentBorder;
   final Color accentOnSolid;
   final Color accentSolidBg;
   final Color destructive;
@@ -43,6 +49,7 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
   const WortloomColors({
     required this.canvas,
     required this.surface,
+    required this.surfaceElevated,
     required this.surfaceHover,
     required this.surfaceSubtle,
     required this.inputFill,
@@ -53,51 +60,59 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
     required this.textSecondary,
     required this.textMuted,
     required this.accent,
+    required this.accentText,
     required this.accentSoft,
+    required this.accentBorder,
     required this.accentOnSolid,
     required this.accentSolidBg,
     required this.destructive,
     required this.destructiveSoft,
   });
 
-  /// Light mode — "Warm Paper"
+  /// Light mode — "Warm Paper" with Warm Amber (`#D4A373`) strategic accent.
   static const WortloomColors light = WortloomColors(
-    canvas: Color(0xFFFAF9F6),
+    canvas: Color(0xFFF7F4EE),
     surface: Color(0xFFFFFFFF),
-    surfaceHover: Color(0xFFF6F3EC),
-    surfaceSubtle: Color(0xFFF1EDE4),
-    inputFill: Color(0xFFF3EFE6),
-    border: Color(0xFFE7E1D6),
-    borderStrong: Color(0xFFD4CBB9),
-    divider: Color(0xFFECE6DA),
+    surfaceElevated: Color(0xFFFFFDF9),
+    surfaceHover: Color(0xFFFCF9F3),
+    surfaceSubtle: Color(0xFFF0EBE1),
+    inputFill: Color(0xFFF4EFE6),
+    border: Color(0xFFE5DDD0),
+    borderStrong: Color(0xFFD1C5B2),
+    divider: Color(0xFFEAE3D7),
     textPrimary: Color(0xFF1C1B18),
-    textSecondary: Color(0xFF565249),
-    textMuted: Color(0xFF8C867B),
-    accent: Color(0xFFB54D35),
-    accentSoft: Color(0xFFF6E8E3),
-    accentOnSolid: Color(0xFFFAF9F6),
-    accentSolidBg: Color(0xFFB54D35),
+    textSecondary: Color(0xFF555046),
+    textMuted: Color(0xFF8A8377),
+    accent: Color(0xFFD4A373),
+    accentText: Color(0xFF966434),
+    accentSoft: Color(0xFFF9F1E7),
+    accentBorder: Color(0xFFE3C29F),
+    accentOnSolid: Color(0xFF1C1B18),
+    accentSolidBg: Color(0xFFD4A373),
     destructive: Color(0xFFC23D3A),
     destructiveSoft: Color(0xFFFBE9E8),
   );
 
-  /// Dark mode — "Warm Charcoal"
+  /// Dark mode — "Warm Charcoal" with Warm Amber (`#D4A373`) strategic accent.
   static const WortloomColors dark = WortloomColors(
     canvas: Color(0xFF141413),
-    surface: Color(0xFF1D1D1B),
-    surfaceHover: Color(0xFF242320),
-    surfaceSubtle: Color(0xFF282723),
-    inputFill: Color(0xFF191917),
-    border: Color(0xFF2E2C28),
-    borderStrong: Color(0xFF434039),
-    divider: Color(0xFF272622),
-    textPrimary: Color(0xFFF1EEE8),
-    textSecondary: Color(0xFFB2ACA0),
-    textMuted: Color(0xFF7D786E),
-    accent: Color(0xFFD9775F),
-    accentSoft: Color(0xFF2E201C),
-    accentOnSolid: Color(0xFFFAF9F6),
-    accentSolidBg: Color(0xFFC2573E),
+    surface: Color(0xFF1C1B19),
+    surfaceElevated: Color(0xFF23221F),
+    surfaceHover: Color(0xFF252420),
+    surfaceSubtle: Color(0xFF262521),
+    inputFill: Color(0xFF181715),
+    border: Color(0xFF2E2C27),
+    borderStrong: Color(0xFF454139),
+    divider: Color(0xFF262420),
+    textPrimary: Color(0xFFF2EFE9),
+    textSecondary: Color(0xFFB5AEA2),
+    textMuted: Color(0xFF827C71),
+    accent: Color(0xFFD4A373),
+    accentText: Color(0xFFD4A373),
+    accentSoft: Color(0xFF2B231B),
+    accentBorder: Color(0xFF5C4732),
+    accentOnSolid: Color(0xFF181613),
+    accentSolidBg: Color(0xFFD4A373),
     destructive: Color(0xFFE06560),
     destructiveSoft: Color(0xFF2F1D1C),
   );
@@ -112,6 +127,7 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
   WortloomColors copyWith({
     Color? canvas,
     Color? surface,
+    Color? surfaceElevated,
     Color? surfaceHover,
     Color? surfaceSubtle,
     Color? inputFill,
@@ -122,7 +138,9 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
     Color? textSecondary,
     Color? textMuted,
     Color? accent,
+    Color? accentText,
     Color? accentSoft,
+    Color? accentBorder,
     Color? accentOnSolid,
     Color? accentSolidBg,
     Color? destructive,
@@ -131,6 +149,7 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
     return WortloomColors(
       canvas: canvas ?? this.canvas,
       surface: surface ?? this.surface,
+      surfaceElevated: surfaceElevated ?? this.surfaceElevated,
       surfaceHover: surfaceHover ?? this.surfaceHover,
       surfaceSubtle: surfaceSubtle ?? this.surfaceSubtle,
       inputFill: inputFill ?? this.inputFill,
@@ -141,7 +160,9 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
       textSecondary: textSecondary ?? this.textSecondary,
       textMuted: textMuted ?? this.textMuted,
       accent: accent ?? this.accent,
+      accentText: accentText ?? this.accentText,
       accentSoft: accentSoft ?? this.accentSoft,
+      accentBorder: accentBorder ?? this.accentBorder,
       accentOnSolid: accentOnSolid ?? this.accentOnSolid,
       accentSolidBg: accentSolidBg ?? this.accentSolidBg,
       destructive: destructive ?? this.destructive,
@@ -155,6 +176,7 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
     return WortloomColors(
       canvas: Color.lerp(canvas, other.canvas, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
+      surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
       surfaceHover: Color.lerp(surfaceHover, other.surfaceHover, t)!,
       surfaceSubtle: Color.lerp(surfaceSubtle, other.surfaceSubtle, t)!,
       inputFill: Color.lerp(inputFill, other.inputFill, t)!,
@@ -165,7 +187,9 @@ class WortloomColors extends ThemeExtension<WortloomColors> {
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textMuted: Color.lerp(textMuted, other.textMuted, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      accentText: Color.lerp(accentText, other.accentText, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      accentBorder: Color.lerp(accentBorder, other.accentBorder, t)!,
       accentOnSolid: Color.lerp(accentOnSolid, other.accentOnSolid, t)!,
       accentSolidBg: Color.lerp(accentSolidBg, other.accentSolidBg, t)!,
       destructive: Color.lerp(destructive, other.destructive, t)!,
@@ -204,6 +228,8 @@ class AppTheme {
       cardColor: c.surface,
       dividerColor: c.divider,
       splashFactory: InkSparkle.splashFactory,
+      focusColor: c.accent.withValues(alpha: 0.14),
+      hoverColor: c.surfaceHover,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: c.accentSolidBg,
@@ -253,6 +279,7 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: c.inputFill,
+        hoverColor: c.surfaceHover,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         hintStyle: TextStyle(
           color: c.textMuted,
@@ -274,8 +301,8 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: c.accentSolidBg,
           foregroundColor: c.accentOnSolid,
-          disabledBackgroundColor: c.accentSolidBg.withValues(alpha: 0.45),
-          disabledForegroundColor: c.accentOnSolid.withValues(alpha: 0.8),
+          disabledBackgroundColor: c.accentSolidBg.withValues(alpha: 0.42),
+          disabledForegroundColor: c.accentOnSolid.withValues(alpha: 0.72),
           elevation: 0,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -287,14 +314,35 @@ class AppTheme {
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: c.textPrimary,
-          side: BorderSide(color: c.border, width: 1),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-          textStyle: const TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w500,
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(c.textPrimary),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.focused)) {
+              return c.surfaceHover;
+            }
+            return c.surface;
+          }),
+          side: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.focused)) {
+              return BorderSide(color: c.accent, width: 1.2);
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return BorderSide(color: c.borderStrong, width: 1);
+            }
+            return BorderSide(color: c.border, width: 1);
+          }),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          ),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ),
@@ -312,13 +360,21 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor:
-            brightness == Brightness.dark ? const Color(0xFF2C2B27) : const Color(0xFF1F1E1A),
+            brightness == Brightness.dark ? const Color(0xFF2A2925) : const Color(0xFF1F1E1A),
         contentTextStyle: const TextStyle(
           color: Color(0xFFF6F4EE),
           fontSize: 13.5,
           fontWeight: FontWeight.w500,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: brightness == Brightness.dark
+                ? const Color(0xFF3E3B34)
+                : Colors.transparent,
+            width: 1,
+          ),
+        ),
         elevation: 0,
       ),
       iconTheme: IconThemeData(color: c.textSecondary, size: 19),
@@ -378,7 +434,7 @@ class AppTheme {
         todayBorder: BorderSide(color: c.accent, width: 1.2),
         todayForegroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return c.accentOnSolid;
-          return c.accent;
+          return c.accentText;
         }),
         dayForegroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return c.accentOnSolid;
@@ -391,13 +447,46 @@ class AppTheme {
         }),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: c.surface,
+        color: c.surfaceElevated,
         surfaceTintColor: Colors.transparent,
         elevation: 4,
         shadowColor: Colors.black.withValues(alpha: brightness == Brightness.dark ? 0.35 : 0.08),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: c.border, width: 1),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 450),
+        showDuration: const Duration(seconds: 3),
+        verticalOffset: 10,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        textStyle: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+          letterSpacing: -0.05,
+          color: brightness == Brightness.dark
+              ? const Color(0xFFF2EFE9)
+              : const Color(0xFFF7F4EE),
+        ),
+        decoration: BoxDecoration(
+          color: brightness == Brightness.dark
+              ? const Color(0xFF282622)
+              : const Color(0xFF23211D),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: brightness == Brightness.dark
+                ? const Color(0xFF454139)
+                : const Color(0xFF3A3731),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: brightness == Brightness.dark ? 0.35 : 0.14),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
       ),
     );

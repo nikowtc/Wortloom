@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <base href="$FLUTTER_BASE_HREF">
 
@@ -9,6 +9,12 @@
 
   <title>Wortloom — Minimal Language Notebook</title>
   <meta name="description" content="Organize vocabulary, grammar notes, and example sentences — offline or synced across devices.">
+
+  <!-- Preconnect / DNS prefetch for Flutter CanvasKit assets & Firebase APIs -->
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="dns-prefetch" href="https://firestore.googleapis.com">
+  <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -36,10 +42,155 @@
   <meta name="twitter:description" content="Organize vocabulary, grammar notes, and example sentences — offline or synced across devices.">
   <meta name="twitter:image" content="https://wortloom.nicat.dev/og-preview.png">
 
-  <!-- Discord sol şerit rengi -->
+  <!-- Theme color -->
   <meta name="theme-color" content="#D4A373">
+
+  <!-- Apply saved theme before first paint to prevent light/dark flash -->
+  <script>
+    (function () {
+      try {
+        if (window.localStorage.getItem('flutter.theme_dark') === 'false') {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <style>
+    :root {
+      --wl-bg: #1A1916;
+      --wl-fg: #F2EFE9;
+      --wl-accent: #D4A373;
+      --wl-track: rgba(212, 163, 115, 0.2);
+    }
+
+    html[data-theme="light"] {
+      --wl-bg: #F7F4EE;
+      --wl-fg: #1C1B18;
+      --wl-track: rgba(212, 163, 115, 0.28);
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: var(--wl-bg);
+      overflow: hidden;
+    }
+
+    #wl-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background-color: var(--wl-bg);
+      color: var(--wl-fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      opacity: 1;
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    #wl-splash.wl-hidden {
+      opacity: 0;
+    }
+
+    .wl-wordmark {
+      display: inline-flex;
+      align-items: baseline;
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1;
+    }
+
+    .wl-dot {
+      display: inline-block;
+      width: 6.5px;
+      height: 6.5px;
+      margin-left: 2.5px;
+      border-radius: 50%;
+      background-color: var(--wl-accent);
+    }
+
+    .wl-loader {
+      width: 52px;
+      height: 2px;
+      border-radius: 999px;
+      background-color: var(--wl-track);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wl-loader-bar {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 42%;
+      border-radius: 999px;
+      background-color: var(--wl-accent);
+      animation: wl-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes wl-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(250%); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #wl-splash {
+        transition: none;
+      }
+      .wl-loader-bar {
+        animation: none;
+        width: 100%;
+        opacity: 0.72;
+      }
+    }
+  </style>
 </head>
 <body>
+  <div id="wl-splash" role="status" aria-label="Loading Wortloom">
+    <div class="wl-wordmark">Wortloom<span class="wl-dot" aria-hidden="true"></span></div>
+    <div class="wl-loader" aria-hidden="true"><div class="wl-loader-bar"></div></div>
+  </div>
+
+  <script>
+    (function () {
+      var removed = false;
+      function dismissSplash() {
+        if (removed) return;
+        removed = true;
+        var el = document.getElementById('wl-splash');
+        if (!el) return;
+        var reduced = window.matchMedia &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+          el.remove();
+          return;
+        }
+        el.classList.add('wl-hidden');
+        var done = false;
+        function cleanup() {
+          if (done) return;
+          done = true;
+          el.remove();
+        }
+        el.addEventListener('transitionend', cleanup, { once: true });
+        window.setTimeout(cleanup, 320);
+      }
+
+      window.addEventListener('flutter-first-frame', dismissSplash, { once: true });
+      // Safe fallback in case flutter-first-frame fires late or is missed.
+      window.setTimeout(dismissSplash, 12000);
+    })();
+  </script>
+
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

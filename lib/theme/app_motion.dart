@@ -2,47 +2,90 @@ import 'package:flutter/material.dart';
 
 /// Centralized motion tokens and transition helpers for Wortloom.
 ///
-/// Strictly follows a crisp, utilitarian editorial motion grammar:
-/// - All transitions live within 150–240ms.
-/// - Zero overshoot/bounce curves; strictly [Curves.easeOutCubic] and [Curves.easeOutQuart].
+/// Strictly follows a calm, editorial motion grammar using built-in Flutter
+/// animation primitives only:
+/// - Micro-interactions (hover, press, toggle, icon swap): 180ms
+/// - Card expansion, tab/content switching, filter updates: 220ms
+/// - Screen/page transitions, modal/sheet presentation: 260ms
+/// - Entry/general curve: [Curves.easeOutCubic]
+/// - Exit/closing curve: [Curves.easeInCubic]
+///
+/// All helpers automatically honor [MediaQuery.disableAnimationsOf] so when
+/// OS animations are disabled, durations resolve to [Duration.zero].
 class AppMotion {
   AppMotion._();
 
-  static const Duration fast = Duration(milliseconds: 150);
-  static const Duration normal = Duration(milliseconds: 200);
-  static const Duration emphasized = Duration(milliseconds: 230);
+  /// Micro-interactions: hover, press, toggle, icon swap (180ms).
+  static const Duration micro = Duration(milliseconds: 180);
 
+  /// Card expansion, tab/content switching, filter changes (220ms).
+  static const Duration standard = Duration(milliseconds: 220);
+
+  /// Screen/page transitions, dialogs, bottom sheets (260ms).
+  static const Duration page = Duration(milliseconds: 260);
+
+  // Backwards-compatible aliases aligned with the centralized token scale.
+  static const Duration fast = micro;
+  static const Duration normal = standard;
+  static const Duration emphasized = page;
+
+  /// Entry and general motion curve.
   static const Curve curve = Curves.easeOutCubic;
-  static const Curve decelerate = Curves.easeOutQuart;
+
+  /// Exit and closing motion curve.
   static const Curve exitCurve = Curves.easeInCubic;
 
-  /// Stagger offset per item in lists/grids, capped to keep long lists instantaneous.
+  /// Standard subtle pressed scale for micro-interactions.
+  static const double pressedScale = 0.97;
+
+  /// Standard subtle vertical slide offset for screen/tab switches.
+  static const Offset subtleSlideOffset = Offset(0, 0.025);
+
+  /// Returns true when the OS or user accessibility settings disable animations.
+  static bool reduceMotion(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context);
+
+  /// Resolves [base] to [Duration.zero] when reduced motion is active.
+  static Duration resolve(BuildContext context, Duration base) =>
+      reduceMotion(context) ? Duration.zero : base;
+
+  static Duration microOf(BuildContext context) => resolve(context, micro);
+  static Duration standardOf(BuildContext context) => resolve(context, standard);
+  static Duration pageOf(BuildContext context) => resolve(context, page);
+
+  /// Stagger offset per item in lists/grids, capped to keep long lists snappy.
   static Duration staggerDelay(int index) {
-    final clamped = index.clamp(0, 7);
-    return Duration(milliseconds: clamped * 22);
+    final clamped = index.clamp(0, 6);
+    return Duration(milliseconds: clamped * 20);
   }
+
+  /// Accessibility-aware stagger delay.
+  static Duration staggerOf(BuildContext context, int index) =>
+      reduceMotion(context) ? Duration.zero : staggerDelay(index);
 }
 
-/// Crisp, non-bouncing fade + scale dialog presentation (200ms).
+/// Crisp, non-bouncing fade + scale dialog presentation (260ms, or 0ms if reduced).
 Future<T?> showWortloomDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
+  final reduced = AppMotion.reduceMotion(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.44),
-    transitionDuration: AppMotion.normal,
+    transitionDuration: reduced ? Duration.zero : AppMotion.page,
     pageBuilder: (dialogContext, _, _) => builder(dialogContext),
     transitionBuilder: (_, animation, _, child) {
+      if (reduced) return child;
       final curved = CurvedAnimation(
         parent: animation,
-        curve: AppMotion.decelerate,
+        curve: AppMotion.curve,
         reverseCurve: AppMotion.exitCurve,
       );
-      final scale = Tween<double>(begin: 0.955, end: 1.0).animate(curved);
+      final scale = Tween<double>(begin: 0.96, end: 1.0).animate(curved);
       return FadeTransition(
         opacity: curved,
         child: ScaleTransition(
@@ -54,30 +97,32 @@ Future<T?> showWortloomDialog<T>({
   );
 }
 
-/// Smooth editorial modal bottom sheet presentation (220ms) with subtle scale + fade.
+/// Smooth editorial modal bottom sheet presentation (260ms, or 0ms if reduced).
 Future<T?> showWortloomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool isScrollControlled = true,
 }) {
+  final reduced = AppMotion.reduceMotion(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.44),
-    transitionDuration: AppMotion.emphasized,
+    transitionDuration: reduced ? Duration.zero : AppMotion.page,
     pageBuilder: (sheetContext, _, _) => Align(
       alignment: Alignment.bottomCenter,
       child: builder(sheetContext),
     ),
     transitionBuilder: (_, animation, _, child) {
+      if (reduced) return child;
       final curved = CurvedAnimation(
         parent: animation,
-        curve: AppMotion.decelerate,
+        curve: AppMotion.curve,
         reverseCurve: AppMotion.exitCurve,
       );
       final slide = Tween<Offset>(
-        begin: const Offset(0, 0.14),
+        begin: const Offset(0, 0.12),
         end: Offset.zero,
       ).animate(curved);
       final scale = Tween<double>(begin: 0.985, end: 1.0).animate(curved);
@@ -97,10 +142,14 @@ Future<T?> showWortloomSheet<T>({
   );
 }
 
-/// Snappy staggered entrance (fade + micro 8px upward slide) for entry cards.
+/// Snappy staggered entrance (fade + subtle upward slide) for entry cards.
 ///
-/// Plays once when mounted under a fresh filter/category/language context.
+/// Plays once for the initial visible viewport batch ([index] < [maxAnimatedIndex]).
+/// Skips allocating an [AnimationController] for scrolled-in items or when OS
+/// animations are disabled so large lists scroll at full speed.
 class StaggeredEntrance extends StatefulWidget {
+  static const int maxAnimatedIndex = 12;
+
   final int index;
   final Widget child;
 
@@ -116,73 +165,99 @@ class StaggeredEntrance extends StatefulWidget {
 
 class _StaggeredEntranceState extends State<StaggeredEntrance>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _opacity;
-  late final Animation<Offset> _slide;
+  AnimationController? _controller;
+  Animation<double>? _opacity;
+  Animation<Offset>? _slide;
+  bool _started = false;
+
+  bool get _shouldAnimate => widget.index < StaggeredEntrance.maxAnimatedIndex;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: AppMotion.normal,
-    );
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: AppMotion.decelerate,
-    );
-    _opacity = curved;
-    _slide = Tween<Offset>(
-      begin: const Offset(0, 0.035),
-      end: Offset.zero,
-    ).animate(curved);
+    if (_shouldAnimate) {
+      final controller = AnimationController(
+        vsync: this,
+        duration: AppMotion.standard,
+      );
+      final curved = CurvedAnimation(
+        parent: controller,
+        curve: AppMotion.curve,
+      );
+      _controller = controller;
+      _opacity = curved;
+      _slide = Tween<Offset>(
+        begin: AppMotion.subtleSlideOffset,
+        end: Offset.zero,
+      ).animate(curved);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started || _controller == null) return;
+    _started = true;
+
+    if (AppMotion.reduceMotion(context)) {
+      _controller!.value = 1.0;
+      return;
+    }
 
     final delay = AppMotion.staggerDelay(widget.index);
     if (delay == Duration.zero) {
-      _controller.forward();
+      _controller!.forward();
     } else {
       Future<void>.delayed(delay, () {
-        if (mounted) _controller.forward();
+        if (mounted) _controller?.forward();
       });
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_controller == null || AppMotion.reduceMotion(context)) {
+      return widget.child;
+    }
     return FadeTransition(
-      opacity: _opacity,
+      opacity: _opacity!,
       child: SlideTransition(
-        position: _slide,
+        position: _slide!,
         child: widget.child,
       ),
     );
   }
 }
 
-/// Crisp top-aligned [AnimatedSwitcher] for smooth language, category, and day transitions.
+/// Crisp top-aligned [AnimatedSwitcher] with [FadeTransition] + subtle
+/// [SlideTransition] (`Offset(0, 0.025)` -> `Offset.zero`) for smooth
+/// language, category, filter, and empty-state transitions.
 class WortloomContentSwitcher extends StatelessWidget {
   final Object switchKey;
   final Widget child;
   final Duration duration;
+  final Offset slideOffset;
 
   const WortloomContentSwitcher({
     super.key,
     required this.switchKey,
     required this.child,
-    this.duration = AppMotion.normal,
+    this.duration = AppMotion.standard,
+    this.slideOffset = AppMotion.subtleSlideOffset,
   });
 
   @override
   Widget build(BuildContext context) {
+    final reduced = AppMotion.reduceMotion(context);
     return AnimatedSwitcher(
-      duration: duration,
-      reverseDuration: AppMotion.fast,
+      duration: reduced ? Duration.zero : duration,
+      reverseDuration: reduced ? Duration.zero : AppMotion.micro,
       switchInCurve: AppMotion.curve,
       switchOutCurve: AppMotion.exitCurve,
       layoutBuilder: (currentChild, previousChildren) {
@@ -195,8 +270,9 @@ class WortloomContentSwitcher extends StatelessWidget {
         );
       },
       transitionBuilder: (child, animation) {
+        if (reduced) return child;
         final slide = Tween<Offset>(
-          begin: const Offset(0, 0.012),
+          begin: slideOffset,
           end: Offset.zero,
         ).animate(animation);
         return FadeTransition(
@@ -215,13 +291,50 @@ class WortloomContentSwitcher extends StatelessWidget {
   }
 }
 
-/// Interactive desktop hover wrapper providing subtle surface/border emphasis
-/// and a micro vertical lift without heavy shadows.
+/// Smoothly expands or collapses child content without layout jumps by
+/// combining [ClipRect] and [AnimatedSize], honoring reduced motion.
+class WortloomAnimatedSize extends StatelessWidget {
+  final Widget child;
+  final Duration duration;
+  final AlignmentGeometry alignment;
+
+  const WortloomAnimatedSize({
+    super.key,
+    required this.child,
+    this.duration = AppMotion.standard,
+    this.alignment = Alignment.topCenter,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final resolved = AppMotion.resolve(context, duration);
+    if (resolved == Duration.zero) {
+      return child;
+    }
+    return ClipRect(
+      child: AnimatedSize(
+        duration: resolved,
+        reverseDuration: AppMotion.microOf(context),
+        curve: AppMotion.curve,
+        alignment: alignment,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Interactive desktop/web/mobile wrapper providing:
+/// - Mouse hover and keyboard focus states (unified as visual highlight)
+/// - Tactile micro-scale on press ([pressScale], defaults to 0.97 -> 1.0)
+/// - Optional subtle vertical hover lift without heavy shadows
+/// - Automatic reduced-motion compliance via [MediaQuery.disableAnimationsOf]
 class HoverInteractive extends StatefulWidget {
   final Widget Function(BuildContext context, bool hovered, bool pressed) builder;
   final VoidCallback? onTap;
   final bool enabled;
   final double hoverLift;
+  final double pressScale;
+  final bool focusable;
 
   const HoverInteractive({
     super.key,
@@ -229,6 +342,8 @@ class HoverInteractive extends StatefulWidget {
     this.onTap,
     this.enabled = true,
     this.hoverLift = 0.0,
+    this.pressScale = AppMotion.pressedScale,
+    this.focusable = true,
   });
 
   @override
@@ -237,15 +352,70 @@ class HoverInteractive extends StatefulWidget {
 
 class _HoverInteractiveState extends State<HoverInteractive> {
   bool _hovered = false;
+  bool _focused = false;
   bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final dy = (widget.enabled && _hovered && !_pressed) ? -widget.hoverLift : 0.0;
+    final reduced = AppMotion.reduceMotion(context);
+    final duration = reduced ? Duration.zero : AppMotion.micro;
+    final active = widget.enabled && (_hovered || _focused);
+    final canTap = widget.enabled && widget.onTap != null;
+    final dy = (!reduced && active && !_pressed) ? -widget.hoverLift : 0.0;
+    final scale = (!reduced && canTap && _pressed) ? widget.pressScale : 1.0;
+
+    Widget content = AnimatedScale(
+      scale: scale,
+      duration: duration,
+      curve: AppMotion.curve,
+      child: AnimatedContainer(
+        duration: duration,
+        curve: AppMotion.curve,
+        transform: Matrix4.translationValues(0, dy, 0),
+        child: widget.builder(context, active, _pressed),
+      ),
+    );
+
+    content = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: canTap ? widget.onTap : null,
+      onTapDown: canTap ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: canTap ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: canTap ? () => setState(() => _pressed = false) : null,
+      child: content,
+    );
+
+    if (canTap && widget.focusable) {
+      return FocusableActionDetector(
+        enabled: widget.enabled,
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (value) {
+          if (_hovered != value) {
+            setState(() {
+              _hovered = value;
+              if (!value) _pressed = false;
+            });
+          }
+        },
+        onShowFocusHighlight: (value) {
+          if (_focused != value) {
+            setState(() => _focused = value);
+          }
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: content,
+      );
+    }
+
     return MouseRegion(
-      cursor: widget.enabled && widget.onTap != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
+      cursor: canTap ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: widget.enabled ? (_) => setState(() => _hovered = true) : null,
       onExit: widget.enabled
           ? (_) => setState(() {
@@ -253,25 +423,7 @@ class _HoverInteractiveState extends State<HoverInteractive> {
                 _pressed = false;
               })
           : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.enabled ? widget.onTap : null,
-        onTapDown: widget.enabled && widget.onTap != null
-            ? (_) => setState(() => _pressed = true)
-            : null,
-        onTapUp: widget.enabled && widget.onTap != null
-            ? (_) => setState(() => _pressed = false)
-            : null,
-        onTapCancel: widget.enabled && widget.onTap != null
-            ? () => setState(() => _pressed = false)
-            : null,
-        child: AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.curve,
-          transform: Matrix4.translationValues(0, dy, 0),
-          child: widget.builder(context, _hovered, _pressed),
-        ),
-      ),
+      child: content,
     );
   }
 }

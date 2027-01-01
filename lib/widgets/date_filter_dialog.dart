@@ -71,7 +71,7 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
                 padding: const EdgeInsets.fromLTRB(22, 16, 14, 12),
                 child: Row(
                   children: [
-                    Icon(Icons.calendar_today_outlined, size: 17, color: c.accent),
+                    Icon(Icons.calendar_today_outlined, size: 17, color: c.accentText),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -118,19 +118,24 @@ class _DateFilterDialogState extends State<DateFilterDialog> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      AnimatedSwitcher(
-                        duration: AppMotion.fast,
-                        switchInCurve: AppMotion.curve,
-                        switchOutCurve: AppMotion.exitCurve,
-                        child: !_range
-                            ? KeyedSubtree(
-                                key: const ValueKey('single'),
-                                child: _buildSingleDateSection(c, s),
-                              )
-                            : KeyedSubtree(
-                                key: const ValueKey('range'),
-                                child: _buildRangeSection(c, s),
-                              ),
+                      WortloomAnimatedSize(
+                        duration: AppMotion.standard,
+                        alignment: Alignment.topCenter,
+                        child: AnimatedSwitcher(
+                          duration: AppMotion.standardOf(context),
+                          reverseDuration: AppMotion.microOf(context),
+                          switchInCurve: AppMotion.curve,
+                          switchOutCurve: AppMotion.exitCurve,
+                          child: !_range
+                              ? KeyedSubtree(
+                                  key: const ValueKey('single'),
+                                  child: _buildSingleDateSection(c, s),
+                                )
+                              : KeyedSubtree(
+                                  key: const ValueKey('range'),
+                                  child: _buildRangeSection(c, s),
+                                ),
+                        ),
                       ),
                     ],
                   ),
@@ -317,7 +322,7 @@ class _ChoiceChip extends StatelessWidget {
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
@@ -327,7 +332,7 @@ class _ChoiceChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected
-                ? c.accent.withValues(alpha: 0.45)
+                ? c.accentBorder
                 : (hovered ? c.borderStrong : c.border),
             width: 1,
           ),
@@ -337,7 +342,7 @@ class _ChoiceChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: selected ? c.accent : c.textSecondary,
+            color: selected ? c.accentText : c.textSecondary,
           ),
         ),
       ),
@@ -366,14 +371,14 @@ class _RangeField extends StatelessWidget {
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
           color: hovered ? c.surfaceHover : c.inputFill,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: hovered ? c.borderStrong : c.border,
+            color: hovered ? c.accentBorder : c.border,
             width: 1,
           ),
         ),

@@ -6,6 +6,7 @@ import 'package:wortloom/providers/app_provider.dart';
 import 'package:wortloom/services/firebase_service.dart';
 import 'package:wortloom/theme/app_motion.dart';
 import 'package:wortloom/theme/app_theme.dart';
+import 'package:wortloom/widgets/ui_locale_menu.dart';
 import 'package:provider/provider.dart';
 
 /// Localized (TR/EN) verification gate shown to signed-in users whose email
@@ -130,7 +131,6 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
-    final provider = appProviderOf(context);
     final email = context.select<AppProvider, String?>((p) => p.userEmail) ?? '';
 
     return Scaffold(
@@ -138,46 +138,14 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
       body: SafeArea(
         child: Stack(
           children: [
-            // Top-right UI locale toggle (TR ↔ EN)
-            Positioned(
+            // Top-right 10-language UI locale picker
+            const Positioned(
               top: 14,
               right: 18,
-              child: Tooltip(
-                message: s.switchUiLanguageTooltip,
-                child: HoverInteractive(
-                  onTap: provider.toggleUiLocale,
-                  builder: (context, hovered, _) => AnimatedContainer(
-                    duration: AppMotion.fast,
-                    curve: AppMotion.curve,
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: hovered ? c.surfaceHover : c.surface,
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(
-                        color: hovered ? c.borderStrong : c.border,
-                        width: 1,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.translate_rounded, size: 14, color: c.textMuted),
-                        const SizedBox(width: 5),
-                        Text(
-                          s.isTr ? 'TR' : 'EN',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.3,
-                            color: c.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              child: UiLocaleMenuButton(
+                showGlobeIcon: true,
+                filledSurface: true,
+                height: 32,
               ),
             ),
 
@@ -239,14 +207,14 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                                   color: c.accentSoft,
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: c.accent.withValues(alpha: 0.25),
+                                    color: c.accentBorder,
                                     width: 1,
                                   ),
                                 ),
                                 child: Icon(
                                   Icons.mark_email_unread_outlined,
                                   size: 22,
-                                  color: c.accent,
+                                  color: c.accentText,
                                 ),
                               ),
                             ),
@@ -307,9 +275,8 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                             ],
 
                             // Inline feedback banner
-                            AnimatedSize(
-                              duration: AppMotion.fast,
-                              curve: AppMotion.curve,
+                            WortloomAnimatedSize(
+                              duration: AppMotion.micro,
                               alignment: Alignment.topCenter,
                               child: _noticeText != null
                                   ? Padding(
@@ -325,10 +292,10 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                                               : c.accentSoft,
                                           borderRadius: BorderRadius.circular(10),
                                           border: Border.all(
-                                            color: (_noticeIsError
-                                                    ? c.destructive
-                                                    : c.accent)
-                                                .withValues(alpha: 0.3),
+                                            color: _noticeIsError
+                                                ? c.destructive
+                                                    .withValues(alpha: 0.3)
+                                                : c.accentBorder,
                                             width: 1,
                                           ),
                                         ),
@@ -337,7 +304,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                                           style: TextStyle(
                                             color: _noticeIsError
                                                 ? c.destructive
-                                                : c.accent,
+                                                : c.accentText,
                                             fontSize: 12.5,
                                             fontWeight: FontWeight.w500,
                                             height: 1.4,

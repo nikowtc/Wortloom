@@ -4,6 +4,7 @@ import 'package:wortloom/providers/app_provider.dart';
 import 'package:wortloom/services/firebase_service.dart';
 import 'package:wortloom/theme/app_motion.dart';
 import 'package:wortloom/theme/app_theme.dart';
+import 'package:wortloom/widgets/ui_locale_menu.dart';
 
 /// Editorial minimal Sign In / Sign Up & Guest entry screen.
 ///
@@ -103,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (dialogContext) => AlertDialog(
         title: Row(
           children: [
-            Icon(Icons.devices_outlined, size: 19, color: c.accent),
+            Icon(Icons.devices_outlined, size: 19, color: c.accentText),
             const SizedBox(width: 9),
             Expanded(
               child: Text(
@@ -166,53 +167,20 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
-    final provider = appProviderOf(context);
 
     return Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
         child: Stack(
           children: [
-            // Top-right quiet UI locale toggle (TR ↔ EN)
-            Positioned(
+            // Top-right 10-language UI locale picker
+            const Positioned(
               top: 14,
               right: 18,
-              child: Tooltip(
-                message: s.switchUiLanguageTooltip,
-                child: HoverInteractive(
-                  onTap: provider.toggleUiLocale,
-                  builder: (context, hovered, pressed) => AnimatedContainer(
-                    duration: AppMotion.fast,
-                    curve: AppMotion.curve,
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: hovered ? c.surfaceHover : c.surface,
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(
-                        color: hovered ? c.borderStrong : c.border,
-                        width: 1,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.translate_rounded, size: 14, color: c.textMuted),
-                        const SizedBox(width: 5),
-                        Text(
-                          s.isTr ? 'TR' : 'EN',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.3,
-                            color: c.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              child: UiLocaleMenuButton(
+                showGlobeIcon: true,
+                filledSurface: true,
+                height: 32,
               ),
             ),
 
@@ -351,12 +319,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                         color: hovered
-                                            ? c.accent
-                                            : c.accent.withValues(alpha: 0.85),
+                                            ? c.accentText
+                                            : c.accentText.withValues(alpha: 0.85),
                                         decoration: hovered
                                             ? TextDecoration.underline
                                             : TextDecoration.none,
-                                        decorationColor: c.accent,
+                                        decorationColor: c.accentText,
                                       ),
                                     ),
                                   ),
@@ -407,9 +375,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
 
                             // Confirm password (only in Sign Up mode, smoothly revealed)
-                            AnimatedSize(
-                              duration: AppMotion.normal,
-                              curve: AppMotion.curve,
+                            WortloomAnimatedSize(
+                              duration: AppMotion.standard,
                               alignment: Alignment.topCenter,
                               child: _isSignUp
                                   ? Column(
@@ -471,9 +438,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
 
                             // Error banner
-                            AnimatedSize(
-                              duration: AppMotion.fast,
-                              curve: AppMotion.curve,
+                            WortloomAnimatedSize(
+                              duration: AppMotion.micro,
                               alignment: Alignment.topCenter,
                               child: _error != null
                                   ? Padding(
@@ -588,30 +554,30 @@ class _AuthModeTab extends StatelessWidget {
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         height: 34,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? c.surface : Colors.transparent,
+          color: active ? c.surfaceElevated : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: active ? c.border : Colors.transparent,
+            color: active ? c.accentBorder : Colors.transparent,
             width: 1,
           ),
         ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              color: active
-                  ? c.textPrimary
-                  : (hovered ? c.textSecondary : c.textMuted),
-            ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            color: active
+                ? c.textPrimary
+                : (hovered ? c.textSecondary : c.textMuted),
           ),
         ),
-      );
+      ),
+    );
   }
 }
 
@@ -679,7 +645,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
     return AlertDialog(
       title: Row(
         children: [
-          Icon(Icons.lock_reset_rounded, size: 20, color: c.accent),
+          Icon(Icons.lock_reset_rounded, size: 20, color: c.accentText),
           const SizedBox(width: 9),
           Expanded(
             child: Text(

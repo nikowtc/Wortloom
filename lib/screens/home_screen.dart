@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wortloom/l10n/app_strings.dart';
 import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/models/language_model.dart';
 import 'package:wortloom/providers/app_provider.dart';
 import 'package:wortloom/services/firebase_service.dart';
 import 'package:wortloom/theme/app_motion.dart';
@@ -10,8 +11,10 @@ import 'package:wortloom/theme/app_theme.dart';
 import 'package:wortloom/widgets/date_filter_dialog.dart';
 import 'package:wortloom/widgets/entry_card.dart';
 import 'package:wortloom/widgets/entry_editor_sheet.dart';
+import 'package:wortloom/widgets/language_manager_dialog.dart';
 import 'package:wortloom/widgets/quick_day_stepper.dart';
 import 'package:wortloom/widgets/stats_popover.dart';
+import 'package:wortloom/widgets/ui_locale_menu.dart';
 import 'package:provider/provider.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -23,9 +26,31 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
+  AppProvider? _listenedProvider;
+
+  void _syncSearchController() {
+    final provider = _listenedProvider;
+    if (provider != null &&
+        provider.query.isEmpty &&
+        _searchController.text.isNotEmpty) {
+      _searchController.clear();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final provider = appProviderOf(context);
+    if (!identical(_listenedProvider, provider)) {
+      _listenedProvider?.removeListener(_syncSearchController);
+      _listenedProvider = provider;
+      provider.addListener(_syncSearchController);
+    }
+  }
 
   @override
   void dispose() {
+    _listenedProvider?.removeListener(_syncSearchController);
     _searchController.dispose();
     super.dispose();
   }
@@ -35,11 +60,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openEditor({EntryModel? entry}) {
     final provider = appProviderOf(context);
+    if (entry == null && !provider.hasLanguages) {
+      _openLanguageManager(startInAddMode: true);
+      return;
+    }
+
     final isDesktop = _isDesktop(context);
+    final s = AppStrings.read(context);
+    final targetLang = (entry != null
+            ? provider.languageByCode(entry.language)
+            : provider.activeLanguage) ??
+        LanguagePresets.fallbackForCode(
+          entry?.language ?? 'de',
+          nameOverride: s.studyLanguageName(entry?.language ?? 'de'),
+        );
 
     final editor = EntryEditorSheet(
       initial: entry,
-      language: entry?.language ?? provider.language,
+      language: targetLang,
       category: entry?.type ?? provider.activeType,
       onSave: _saveEntry,
     );
@@ -57,6 +95,10 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => editor,
       );
     }
+  }
+
+  void _openLanguageManager({bool startInAddMode = false}) {
+    showLanguageManager(context, startInAddMode: startInAddMode);
   }
 
   Future<void> _saveEntry(EntryModel entry) async {
@@ -239,9 +281,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _clearAllFilters(AppProvider provider) {
+  void _clearAllFilters() {
     _searchController.clear();
-    provider.clearAllFilters();
+    appProviderOf(context).clearAllFilters();
   }
 
   @override
@@ -249,69 +291,72 @@ class _HomeScreenState extends State<HomeScreen> {
     final c = WortloomColors.of(context);
     final isDesktop = _isDesktop(context);
 
-    return Consumer<AppProvider>(
-      builder: (context, provider, _) {
-        // Keep text field synced if filters were cleared programmatically
-        if (provider.query.isEmpty && _searchController.text.isNotEmpty) {
-          _searchController.clear();
-        }
+    if (isDesktop) {
+      return Scaffold(
+        backgroundColor: c.canvas,
+        body: _DesktopEditorialLayout(
+          searchController: _searchController,
+          onNew: () => _openEditor(),
+          onAddLanguage: () => _openLanguageManager(startInAddMode: true),
+          onManageLanguages: () => _openLanguageManager(),
+          onPickDate: _openDateFilterDialog,
+          onSignOut: _confirmSignOut,
+          onDeleteAccount: _confirmDeleteAccount,
+          onClearAllFilters: _clearAllFilters,
+          onCopy: _copyText,
+          onEdit: (e) => _openEditor(entry: e),
+          onDelete: _confirmDelete,
+        ),
+      );
+    }
 
-        if (isDesktop) {
-          return Scaffold(
-            backgroundColor: c.canvas,
-            body: _DesktopEditorialLayout(
-              provider: provider,
-              searchController: _searchController,
-              onNew: () => _openEditor(),
-              onPickDate: _openDateFilterDialog,
-              onSignOut: _confirmSignOut,
-              onDeleteAccount: _confirmDeleteAccount,
-              onClearAllFilters: () => _clearAllFilters(provider),
-              onCopy: _copyText,
-              onEdit: (e) => _openEditor(entry: e),
-              onDelete: _confirmDelete,
-            ),
-          );
-        }
-
-        return Scaffold(
-          backgroundColor: c.canvas,
-          body: _MobileErgonomicLayout(
-            provider: provider,
-            searchController: _searchController,
-            onNew: () => _openEditor(),
-            onPickDate: _openDateFilterDialog,
-            onSignOut: _confirmSignOut,
-            onDeleteAccount: _confirmDeleteAccount,
-            onClearAllFilters: () => _clearAllFilters(provider),
-            onCopy: _copyText,
-            onEdit: (e) => _openEditor(entry: e),
-            onDelete: _confirmDelete,
-          ),
-          bottomNavigationBar: _MobileBottomDock(
-            provider: provider,
-            onNew: () => _openEditor(),
-          ),
-        );
-      },
+    return Scaffold(
+      backgroundColor: c.canvas,
+      body: _MobileErgonomicLayout(
+        searchController: _searchController,
+        onNew: () => _openEditor(),
+        onAddLanguage: () => _openLanguageManager(startInAddMode: true),
+        onManageLanguages: () => _openLanguageManager(),
+        onPickDate: _openDateFilterDialog,
+        onSignOut: _confirmSignOut,
+        onDeleteAccount: _confirmDeleteAccount,
+        onClearAllFilters: _clearAllFilters,
+        onCopy: _copyText,
+        onEdit: (e) => _openEditor(entry: e),
+        onDelete: _confirmDelete,
+      ),
+      bottomNavigationBar: _MobileBottomDockSection(
+        onNew: () => _openEditor(),
+      ),
     );
   }
 }
 
-/// Builds a stable transition key whenever language, category, or calendar day changes.
-String _workspaceSwitchKey(AppProvider p) =>
-    '${p.language}|${p.activeType}|${p.dateFilterMode.name}|'
-    '${p.primaryDate?.millisecondsSinceEpoch ?? 0}|'
-    '${p.secondaryDate?.millisecondsSinceEpoch ?? 0}';
+/// Builds a stable transition key whenever language, category, date filter,
+/// active tag filters, or empty-state status changes.
+///
+/// Intentionally omits the raw search query so typing character-by-character
+/// never causes the list to re-animate or jitter; transitions still play
+/// smoothly when search toggles between results and the empty state.
+String _workspaceSwitchKey(AppProvider p, {required bool isEmpty}) {
+  final sortedTags = p.activeTags.isEmpty
+      ? ''
+      : (p.activeTags.toList()..sort()).join(',');
+  return '${p.language}|${p.activeType}|${p.dateFilterMode.name}|'
+      '${p.primaryDate?.millisecondsSinceEpoch ?? 0}|'
+      '${p.secondaryDate?.millisecondsSinceEpoch ?? 0}|'
+      '$sortedTags|empty:$isEmpty';
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
-// DESKTOP — TIGHT SINGLE-ROW COMMAND BAR + EDITORIAL TABS + MASONRY GRID
+// DESKTOP — TIGHT SINGLE-ROW COMMAND BAR + EDITORIAL TABS + LAZY SLIVER GRID
 // ═══════════════════════════════════════════════════════════════════════════
 
 class _DesktopEditorialLayout extends StatelessWidget {
-  final AppProvider provider;
   final TextEditingController searchController;
   final VoidCallback onNew;
+  final VoidCallback onAddLanguage;
+  final VoidCallback onManageLanguages;
   final VoidCallback onPickDate;
   final VoidCallback onSignOut;
   final VoidCallback onDeleteAccount;
@@ -321,9 +366,10 @@ class _DesktopEditorialLayout extends StatelessWidget {
   final void Function(EntryModel) onDelete;
 
   const _DesktopEditorialLayout({
-    required this.provider,
     required this.searchController,
     required this.onNew,
+    required this.onAddLanguage,
+    required this.onManageLanguages,
     required this.onPickDate,
     required this.onSignOut,
     required this.onDeleteAccount,
@@ -335,62 +381,172 @@ class _DesktopEditorialLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = WortloomColors.of(context);
-    final s = AppStrings.of(context);
-    final stats = provider.stats;
-    final entries = provider.filteredEntries;
-    final hasAdvancedDate = provider.dateFilterMode != DateFilterMode.none &&
-        provider.dateFilterMode != DateFilterMode.onDay;
-    final switchKey = _workspaceSwitchKey(provider);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Tight, optically aligned single-row desktop control strip (32px controls)
-        Container(
+        // 1. Clean single-row desktop command bar (32px controls)
+        _DesktopCommandBar(
+          searchController: searchController,
+          onNew: onNew,
+          onAddLanguage: onAddLanguage,
+          onManageLanguages: onManageLanguages,
+          onPickDate: onPickDate,
+          onSignOut: onSignOut,
+          onDeleteAccount: onDeleteAccount,
+        ),
+
+        const _SyncBannersSection(),
+
+        // 2. Scrollable editorial workspace: single tabs+summary row + lazy sliver grid
+        Expanded(
+          child: Selector<AppProvider, bool>(
+            selector: (_, p) => p.hasLanguages,
+            builder: (context, hasLanguages, _) {
+              if (!hasLanguages) {
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 48),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: AppBreakpoints.maxContentWidth,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: _NoLanguagesEmptyState(
+                          onAddLanguage: onAddLanguage,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns =
+                      constraints.maxWidth >= AppBreakpoints.wideDesktop ? 3 : 2;
+                  final horizontalPad =
+                      (constraints.maxWidth > AppBreakpoints.maxContentWidth
+                              ? (constraints.maxWidth -
+                                      AppBreakpoints.maxContentWidth) /
+                                  2
+                              : 0.0) +
+                          24.0;
+
+                  return _DesktopWorkspaceScrollView(
+                    columns: columns,
+                    horizontalPad: horizontalPad,
+                    onNew: onNew,
+                    onClearAllFilters: onClearAllFilters,
+                    onCopy: onCopy,
+                    onEdit: onEdit,
+                    onDelete: onDelete,
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DesktopCommandBar extends StatelessWidget {
+  final TextEditingController searchController;
+  final VoidCallback onNew;
+  final VoidCallback onAddLanguage;
+  final VoidCallback onManageLanguages;
+  final VoidCallback onPickDate;
+  final VoidCallback onSignOut;
+  final VoidCallback onDeleteAccount;
+
+  const _DesktopCommandBar({
+    required this.searchController,
+    required this.onNew,
+    required this.onAddLanguage,
+    required this.onManageLanguages,
+    required this.onPickDate,
+    required this.onSignOut,
+    required this.onDeleteAccount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = WortloomColors.of(context);
+    final s = AppStrings.of(context);
+    final provider = appProviderOf(context);
+
+    return Selector<
+        AppProvider,
+        ({
+          bool isGuest,
+          List<StudyLanguage> languages,
+          StudyLanguage? activeLanguage,
+          EntryStats stats,
+          DateFilterMode dateFilterMode,
+          bool themeDark,
+          String? userEmail,
+          bool hasLanguages,
+          bool hasQuery,
+        })>(
+      selector: (_, p) => (
+        isGuest: p.isGuest,
+        languages: p.languages,
+        activeLanguage: p.activeLanguage,
+        stats: p.stats,
+        dateFilterMode: p.dateFilterMode,
+        themeDark: p.themeDark,
+        userEmail: p.userEmail,
+        hasLanguages: p.hasLanguages,
+        hasQuery: p.query.isNotEmpty,
+      ),
+      builder: (context, state, _) {
+        return Container(
           decoration: BoxDecoration(
             color: c.surface,
             border: Border(bottom: BorderSide(color: c.divider, width: 1)),
           ),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppBreakpoints.maxContentWidth),
+              constraints: const BoxConstraints(
+                maxWidth: AppBreakpoints.maxContentWidth,
+              ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Left group: Wordmark + compact count + optional Guest chip + DE|EN|ES segment
+                    // Left group: clean Wordmark + optional Guest pill + dynamic language picker
                     const _BrandWordmark(fontSize: 19),
-                    const SizedBox(width: 10),
-                    EntryCounterBadge(
-                      stats: stats,
-                      activeLanguage: provider.language,
-                      compact: true,
-                    ),
-                    if (provider.isGuest) ...[
-                      const SizedBox(width: 6),
+                    if (state.isGuest) ...[
+                      const SizedBox(width: 8),
                       _GuestPill(label: s.guestBadge),
                     ],
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
                     Container(width: 1, height: 18, color: c.divider),
-                    const SizedBox(width: 12),
-                    _DesktopLanguageSwitch(
-                      language: provider.language,
-                      onChanged: provider.setLanguage,
+                    const SizedBox(width: 14),
+                    _LanguagePickerMenu(
+                      languages: state.languages,
+                      activeLanguage: state.activeLanguage,
+                      stats: state.stats,
+                      compact: false,
+                      onSelect: provider.setLanguage,
+                      onAddLanguage: onAddLanguage,
+                      onManageLanguages: onManageLanguages,
                     ),
 
                     const SizedBox(width: 14),
 
-                    // Right-aligned search + stepper + compact utility group + New CTA
+                    // Right-aligned search + fixed-width day stepper + utility icons + New CTA
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 250),
+                          constraints: const BoxConstraints(maxWidth: 248),
                           child: _SearchInput(
                             controller: searchController,
-                            query: provider.query,
+                            hasQuery: state.hasQuery,
                             height: 32,
                             hint: s.searchHintDesktop,
                             onChanged: provider.setQuery,
@@ -411,24 +567,22 @@ class _DesktopEditorialLayout extends StatelessWidget {
                     _HeaderIconButton(
                       icon: Icons.calendar_today_outlined,
                       tooltip: s.dateFilterTooltip,
-                      active: provider.dateFilterMode != DateFilterMode.none,
+                      active: state.dateFilterMode != DateFilterMode.none,
                       size: 32,
                       iconSize: 16,
                       onTap: onPickDate,
                     ),
                     const SizedBox(width: 4),
-                    _UiLocaleTogglePill(
-                      isTr: s.isTr,
-                      tooltip: s.switchUiLanguageTooltip,
-                      onTap: provider.toggleUiLocale,
-                    ),
+                    const UiLocaleMenuButton(height: 32),
                     const SizedBox(width: 4),
                     _HeaderIconButton(
-                      icon: provider.themeDark
+                      icon: state.themeDark
                           ? Icons.light_mode_outlined
                           : Icons.dark_mode_outlined,
-                      tooltip:
-                          provider.themeDark ? s.lightThemeTooltip : s.darkThemeTooltip,
+                      iconKey: state.themeDark ? 'light' : 'dark',
+                      tooltip: state.themeDark
+                          ? s.lightThemeTooltip
+                          : s.darkThemeTooltip,
                       size: 32,
                       iconSize: 16.5,
                       onTap: provider.toggleTheme,
@@ -436,16 +590,17 @@ class _DesktopEditorialLayout extends StatelessWidget {
                     const SizedBox(width: 4),
                     _HeaderIconButton(
                       icon: Icons.logout_rounded,
-                      tooltip:
-                          provider.isGuest ? s.exitGuestTooltip : s.signOutTooltip,
+                      tooltip: state.isGuest
+                          ? s.exitGuestTooltip
+                          : s.signOutTooltip,
                       size: 32,
                       iconSize: 16.5,
                       onTap: onSignOut,
                     ),
-                    if (!provider.isGuest) ...[
+                    if (!state.isGuest) ...[
                       const SizedBox(width: 4),
                       _DesktopAccountMenuButton(
-                        email: provider.userEmail,
+                        email: state.userEmail,
                         onSignOut: onSignOut,
                         onDeleteAccount: onDeleteAccount,
                       ),
@@ -456,175 +611,224 @@ class _DesktopEditorialLayout extends StatelessWidget {
                     const SizedBox(width: 10),
 
                     _DesktopPrimaryButton(
-                      label: s.newButton,
-                      onTap: onNew,
+                      label: state.hasLanguages ? s.newButton : s.addLanguage,
+                      onTap: state.hasLanguages ? onNew : onAddLanguage,
                     ),
                   ],
                 ),
               ),
             ),
           ),
-        ),
-
-        if (provider.syncErrorKind != null)
-          _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
-        if (provider.guestImportSkippedCount > 0)
-          _SyncNoticeBanner(
-            message: s.guestImportSkippedNotice(provider.guestImportSkippedCount),
-          ),
-
-        // 2. Scrollable editorial workspace: underline category tabs + compact tag strip + masonry grid
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final columns = constraints.maxWidth >= AppBreakpoints.wideDesktop ? 3 : 2;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 48),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: AppBreakpoints.maxContentWidth,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(height: 18),
-
-                          // Editorial underline category bar + active filter info
-                          Container(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(color: c.divider, width: 1),
-                              ),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                _EditorialUnderlineTabs(
-                                  activeType: provider.activeType,
-                                  stats: stats,
-                                  onChanged: provider.setType,
-                                ),
-                                const Spacer(),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (hasAdvancedDate) ...[
-                                        _DateFilterTag(provider: provider),
-                                        const SizedBox(width: 10),
-                                      ],
-                                      if (provider.hasActiveFilters) ...[
-                                        Text(
-                                          s.resultsCount(entries.length),
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                            color: c.textMuted,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        HoverInteractive(
-                                          onTap: onClearAllFilters,
-                                          builder: (context, hovered, _) => AnimatedContainer(
-                                            duration: AppMotion.fast,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: hovered
-                                                  ? c.accentSoft
-                                                  : Colors.transparent,
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              s.clear,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                                color: c.accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          // Compact tag filter strip
-                          if (provider.activeTabTags.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            _TagFilterStrip(
-                              tags: provider.activeTabTags,
-                              activeTags: provider.activeTags,
-                              onClear: provider.clearTags,
-                              onToggle: provider.toggleTag,
-                            ),
-                          ],
-
-                          const SizedBox(height: 16),
-
-                          // Smooth AnimatedSwitcher on language / category / date changes
-                          WortloomContentSwitcher(
-                            switchKey: switchKey,
-                            child: entries.isEmpty
-                                ? _EditorialEmptyState(
-                                    hasFilters: provider.hasActiveFilters,
-                                    activeType: provider.activeType,
-                                    onNew: onNew,
-                                    onClearFilters: onClearAllFilters,
-                                  )
-                                : _DesktopBalancedGrid(
-                                    entries: entries,
-                                    columnCount: columns,
-                                    activeTags: provider.activeTags,
-                                    onTagTap: provider.toggleTag,
-                                    onCopy: onCopy,
-                                    onEdit: onEdit,
-                                    onDelete: onDelete,
-                                  ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
 
-/// Equal-height-per-row desktop card grid so adjacent cards align cleanly on
-/// every row while staying compact without wasted vertical whitespace.
-class _DesktopBalancedGrid extends StatelessWidget {
-  final List<EntryModel> entries;
-  final int columnCount;
-  final Set<String> activeTags;
-  final void Function(String tag) onTagTap;
+class _SyncBannersSection extends StatelessWidget {
+  const _SyncBannersSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return Selector<AppProvider, ({SyncErrorKind? errorKind, int skipped})>(
+      selector: (_, p) => (
+        errorKind: p.syncErrorKind,
+        skipped: p.guestImportSkippedCount,
+      ),
+      builder: (context, state, _) {
+        if (state.errorKind == null && state.skipped <= 0) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (state.errorKind != null)
+              _SyncNoticeBanner(message: s.syncErrorMessage(state.errorKind!)),
+            if (state.skipped > 0)
+              _SyncNoticeBanner(
+                message: s.guestImportSkippedNotice(state.skipped),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DesktopTabsAndSummaryBar extends StatelessWidget {
+  final VoidCallback onClearAllFilters;
+
+  const _DesktopTabsAndSummaryBar({required this.onClearAllFilters});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = WortloomColors.of(context);
+    final s = AppStrings.of(context);
+    final provider = appProviderOf(context);
+
+    return Selector<
+        AppProvider,
+        ({
+          String activeType,
+          EntryStats stats,
+          List<StudyLanguage> languages,
+          String language,
+          DateFilterMode dateFilterMode,
+          DateTime? primaryDate,
+          DateTime? secondaryDate,
+          bool hasActiveFilters,
+          int resultCount,
+        })>(
+      selector: (_, p) => (
+        activeType: p.activeType,
+        stats: p.stats,
+        languages: p.languages,
+        language: p.language,
+        dateFilterMode: p.dateFilterMode,
+        primaryDate: p.primaryDate,
+        secondaryDate: p.secondaryDate,
+        hasActiveFilters: p.hasActiveFilters,
+        resultCount: p.filteredEntries.length,
+      ),
+      builder: (context, state, _) {
+        final hasAdvancedDate = state.dateFilterMode != DateFilterMode.none &&
+            state.dateFilterMode != DateFilterMode.onDay;
+
+        return Container(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: c.divider, width: 1),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _EditorialUnderlineTabs(
+                activeType: state.activeType,
+                stats: state.stats,
+                onChanged: provider.setType,
+              ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasAdvancedDate) ...[
+                      _DateFilterTag(
+                        mode: state.dateFilterMode,
+                        primaryDate: state.primaryDate,
+                        secondaryDate: state.secondaryDate,
+                        onClear: provider.clearDateFilter,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (state.hasActiveFilters) ...[
+                      AnimatedSwitcher(
+                        duration: AppMotion.microOf(context),
+                        switchInCurve: AppMotion.curve,
+                        switchOutCurve: AppMotion.exitCurve,
+                        child: Text(
+                          s.resultsCount(state.resultCount),
+                          key: ValueKey<int>(state.resultCount),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: c.textMuted,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      HoverInteractive(
+                        onTap: onClearAllFilters,
+                        builder: (context, hovered, _) => AnimatedContainer(
+                          duration: AppMotion.microOf(context),
+                          curve: AppMotion.curve,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hovered ? c.accentSoft : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            s.clear,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: c.accentText,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    StatsSummaryPill(
+                      stats: state.stats,
+                      languages: state.languages,
+                      activeLanguage: state.language,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DesktopTagFilterSection extends StatelessWidget {
+  const _DesktopTagFilterSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = appProviderOf(context);
+    return Selector<AppProvider, ({List<String> tags, Set<String> activeTags})>(
+      selector: (_, p) => (
+        tags: p.activeTabTags,
+        activeTags: p.activeTags,
+      ),
+      builder: (context, state, _) {
+        if (state.tags.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: _TagFilterStrip(
+            tags: state.tags,
+            activeTags: state.activeTags,
+            onClear: provider.clearTags,
+            onToggle: provider.toggleTag,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Lazy desktop workspace using [CustomScrollView] + [SliverList.builder] so
+/// hundreds or thousands of entries only build visible rows while preserving
+/// exact 2/3-column alignment and equal-height rows.
+class _DesktopWorkspaceScrollView extends StatelessWidget {
+  final int columns;
+  final double horizontalPad;
+  final VoidCallback onNew;
+  final VoidCallback onClearAllFilters;
   final void Function(EntryModel) onCopy;
   final void Function(EntryModel) onEdit;
   final void Function(EntryModel) onDelete;
 
-  const _DesktopBalancedGrid({
-    required this.entries,
-    required this.columnCount,
-    required this.activeTags,
-    required this.onTagTap,
+  const _DesktopWorkspaceScrollView({
+    required this.columns,
+    required this.horizontalPad,
+    required this.onNew,
+    required this.onClearAllFilters,
     required this.onCopy,
     required this.onEdit,
     required this.onDelete,
@@ -632,35 +836,111 @@ class _DesktopBalancedGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rowCount = (entries.length / columnCount).ceil();
+    final provider = appProviderOf(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var row = 0; row < rowCount; row++) ...[
-          if (row > 0) const SizedBox(height: 14),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var col = 0; col < columnCount; col++) ...[
-                  if (col > 0) const SizedBox(width: 14),
-                  Expanded(
-                    child: (row * columnCount + col < entries.length)
-                        ? _buildCard(row * columnCount + col)
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ],
+    return Selector<
+        AppProvider,
+        ({
+          List<EntryModel> entries,
+          Set<String> activeTags,
+          bool hasActiveFilters,
+          String activeType,
+          String switchKey,
+        })>(
+      selector: (_, p) {
+        final entries = p.filteredEntries;
+        return (
+          entries: entries,
+          activeTags: p.activeTags,
+          hasActiveFilters: p.hasActiveFilters,
+          activeType: p.activeType,
+          switchKey: _workspaceSwitchKey(p, isEmpty: entries.isEmpty),
+        );
+      },
+      builder: (context, state, _) {
+        final entries = state.entries;
+        final rowCount = (entries.length / columns).ceil();
+
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 18),
+                    _DesktopTabsAndSummaryBar(
+                      onClearAllFilters: onClearAllFilters,
+                    ),
+                    const _DesktopTagFilterSection(),
+                    const SizedBox(height: 16),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ],
-      ],
+            if (entries.isEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, 48),
+                sliver: SliverToBoxAdapter(
+                  child: WortloomContentSwitcher(
+                    switchKey: state.switchKey,
+                    child: _EditorialEmptyState(
+                      hasFilters: state.hasActiveFilters,
+                      activeType: state.activeType,
+                      onNew: onNew,
+                      onClearFilters: onClearAllFilters,
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, 48),
+                sliver: SliverList.builder(
+                  key: ValueKey<String>(state.switchKey),
+                  itemCount: rowCount,
+                  itemBuilder: (_, row) {
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        bottom: row < rowCount - 1 ? 16 : 0,
+                      ),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var col = 0; col < columns; col++) ...[
+                              if (col > 0) const SizedBox(width: 16),
+                              Expanded(
+                                child: (row * columns + col < entries.length)
+                                    ? _buildCard(
+                                        entries[row * columns + col],
+                                        row * columns + col,
+                                        state.activeTags,
+                                        provider.toggleTag,
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildCard(int index) {
-    final entry = entries[index];
+  Widget _buildCard(
+    EntryModel entry,
+    int index,
+    Set<String> activeTags,
+    void Function(String tag) onTagTap,
+  ) {
     return StaggeredEntrance(
       key: ValueKey('anim_${entry.id}'),
       index: index,
@@ -754,13 +1034,13 @@ class _UnderlineTabItem extends StatelessWidget {
                         : (hovered ? c.textSecondary : c.textMuted),
                   ),
                 ),
-                const SizedBox(width: 5.5),
+                const SizedBox(width: 6),
                 Text(
                   '$count',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: active ? c.accent : c.textMuted,
+                    color: active ? c.accentText : c.textMuted,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -768,7 +1048,7 @@ class _UnderlineTabItem extends StatelessWidget {
             ),
           ),
           AnimatedContainer(
-            duration: AppMotion.normal,
+            duration: AppMotion.standardOf(context),
             curve: AppMotion.curve,
             height: 2,
             width: active ? 48 : 0,
@@ -783,135 +1063,235 @@ class _UnderlineTabItem extends StatelessWidget {
   }
 }
 
-/// Tight segmented study-language pill (`DE | EN | ES`) at 32px height.
-class _DesktopLanguageSwitch extends StatelessWidget {
-  final String language;
-  final ValueChanged<String> onChanged;
+/// Dynamic study-language selector menu (`RU Rusça ▾`) supporting any number
+/// of user-created languages plus one-tap access to Add / Manage Languages.
+class _LanguagePickerMenu extends StatelessWidget {
+  final List<StudyLanguage> languages;
+  final StudyLanguage? activeLanguage;
+  final EntryStats stats;
+  final bool compact;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onAddLanguage;
+  final VoidCallback onManageLanguages;
 
-  const _DesktopLanguageSwitch({
-    required this.language,
-    required this.onChanged,
+  const _LanguagePickerMenu({
+    required this.languages,
+    required this.activeLanguage,
+    required this.stats,
+    required this.compact,
+    required this.onSelect,
+    required this.onAddLanguage,
+    required this.onManageLanguages,
   });
+
+  static const _actionAdd = '__add_language__';
+  static const _actionManage = '__manage_languages__';
 
   @override
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
+    final height = compact ? 36.0 : 32.0;
 
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.all(2.5),
-      decoration: BoxDecoration(
-        color: c.surfaceSubtle,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: c.border, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final code in EntryModel.supportedLanguages)
-            _LangSegment(
-              code: code.toUpperCase(),
-              tooltip: s.studyLanguageName(code),
-              active: language == code,
-              onTap: () => onChanged(code),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LangSegment extends StatelessWidget {
-  final String code;
-  final String tooltip;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _LangSegment({
-    required this.code,
-    required this.tooltip,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = WortloomColors.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: HoverInteractive(
-        onTap: onTap,
+    if (languages.isEmpty || activeLanguage == null) {
+      return HoverInteractive(
+        onTap: onAddLanguage,
         builder: (context, hovered, _) => AnimatedContainer(
-          duration: AppMotion.fast,
+          duration: AppMotion.microOf(context),
           curve: AppMotion.curve,
-          height: 25,
-          padding: const EdgeInsets.symmetric(horizontal: 9),
+          height: height,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 11),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? c.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(6.5),
+            color: hovered ? c.accentSoft : c.surfaceSubtle,
+            borderRadius: BorderRadius.circular(compact ? 10 : 9),
             border: Border.all(
-              color: active ? c.border : Colors.transparent,
+              color: hovered ? c.accentBorder : c.border,
               width: 1,
             ),
           ),
-          child: Text(
-            code,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              letterSpacing: 0.3,
-              color: active
-                  ? c.textPrimary
-                  : (hovered ? c.textSecondary : c.textMuted),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_rounded, size: 15, color: c.accentText),
+              const SizedBox(width: 4),
+              Text(
+                s.addLanguage,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.accentText,
+                ),
+              ),
+            ],
           ),
         ),
-      ),
-    );
-  }
-}
+      );
+    }
 
-class _UiLocaleTogglePill extends StatelessWidget {
-  final bool isTr;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _UiLocaleTogglePill({
-    required this.isTr,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = WortloomColors.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: HoverInteractive(
-        onTap: onTap,
-        builder: (context, hovered, _) => AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.curve,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 8.5),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: hovered ? c.surfaceHover : Colors.transparent,
-            borderRadius: BorderRadius.circular(8.5),
-            border: Border.all(
-              color: hovered ? c.borderStrong : c.border,
-              width: 1,
+    return PopupMenuButton<String>(
+      padding: EdgeInsets.zero,
+      offset: Offset(0, height + 6),
+      tooltip: '',
+      onSelected: (value) {
+        if (value == _actionAdd) {
+          onAddLanguage();
+        } else if (value == _actionManage) {
+          onManageLanguages();
+        } else {
+          onSelect(value);
+        }
+      },
+      itemBuilder: (_) => [
+        for (final lang in languages)
+          PopupMenuItem<String>(
+            value: lang.code,
+            height: 40,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  child: Text(
+                    lang.shortCode,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: activeLanguage?.code == lang.code
+                          ? c.accentText
+                          : c.textMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    lang.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: activeLanguage?.code == lang.code
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${stats.countForLanguage(lang.code)}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 16,
+                  child: activeLanguage?.code == lang.code
+                      ? Icon(Icons.check_rounded, size: 15, color: c.accentText)
+                      : null,
+                ),
+              ],
             ),
           ),
-          child: Text(
-            isTr ? 'TR' : 'EN',
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.3,
-              color: hovered ? c.textPrimary : c.textSecondary,
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: _actionAdd,
+          height: 38,
+          child: Row(
+            children: [
+              Icon(Icons.add_rounded, size: 16, color: c.accentText),
+              const SizedBox(width: 9),
+              Text(
+                s.addLanguage,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.accentText,
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: _actionManage,
+          height: 38,
+          child: Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 15.5, color: c.textSecondary),
+              const SizedBox(width: 9),
+              Text(
+                s.manageLanguages,
+                style: TextStyle(fontSize: 13.5, color: c.textPrimary),
+              ),
+            ],
+          ),
+        ),
+      ],
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: HoverInteractive(
+          focusable: false,
+          builder: (context, hovered, _) => AnimatedContainer(
+            duration: AppMotion.microOf(context),
+            curve: AppMotion.curve,
+            height: height,
+            padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 10),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: hovered ? c.surfaceHover : c.surfaceSubtle,
+              borderRadius: BorderRadius.circular(compact ? 10 : 9),
+              border: Border.all(
+                color: hovered ? c.accentBorder : c.border,
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: c.accentSoft,
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: c.accentBorder, width: 0.9),
+                  ),
+                  child: Text(
+                    activeLanguage!.shortCode,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.3,
+                      color: c.accentText,
+                    ),
+                  ),
+                ),
+                if (!compact) ...[
+                  const SizedBox(width: 7),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 112),
+                    child: Text(
+                      activeLanguage!.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: hovered ? c.accentText : c.textMuted,
+                ),
+              ],
             ),
           ),
         ),
@@ -936,16 +1316,22 @@ class _DesktopPrimaryButton extends StatelessWidget {
       onTap: onTap,
       hoverLift: 0.75,
       builder: (context, hovered, pressed) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         height: 32,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: pressed
-              ? c.accentSolidBg.withValues(alpha: 0.88)
-              : (hovered ? c.accent : c.accentSolidBg),
+              ? c.accentSolidBg.withValues(alpha: 0.86)
+              : (hovered
+                  ? c.accentSolidBg.withValues(alpha: 0.93)
+                  : c.accentSolidBg),
           borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: hovered ? c.accentBorder : Colors.transparent,
+            width: 1,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -981,14 +1367,14 @@ class _GuestPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.accentSoft,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: c.accent.withValues(alpha: 0.3), width: 1),
+        border: Border.all(color: c.accentBorder, width: 1),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
-          color: c.accent,
+          color: c.accentText,
         ),
       ),
     );
@@ -1001,9 +1387,10 @@ class _GuestPill extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class _MobileErgonomicLayout extends StatelessWidget {
-  final AppProvider provider;
   final TextEditingController searchController;
   final VoidCallback onNew;
+  final VoidCallback onAddLanguage;
+  final VoidCallback onManageLanguages;
   final VoidCallback onPickDate;
   final VoidCallback onSignOut;
   final VoidCallback onDeleteAccount;
@@ -1013,9 +1400,10 @@ class _MobileErgonomicLayout extends StatelessWidget {
   final void Function(EntryModel) onDelete;
 
   const _MobileErgonomicLayout({
-    required this.provider,
     required this.searchController,
     required this.onNew,
+    required this.onAddLanguage,
+    required this.onManageLanguages,
     required this.onPickDate,
     required this.onSignOut,
     required this.onDeleteAccount,
@@ -1029,343 +1417,425 @@ class _MobileErgonomicLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
-    final stats = provider.stats;
-    final entries = provider.filteredEntries;
-    final hasAdvancedDate = provider.dateFilterMode != DateFilterMode.none &&
-        provider.dateFilterMode != DateFilterMode.onDay;
-    final switchKey = _workspaceSwitchKey(provider);
+    final provider = appProviderOf(context);
 
     return SafeArea(
       bottom: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 1. Clean mobile header: brand + total counter + compact controls
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const _BrandWordmark(fontSize: 22),
-                const SizedBox(width: 10),
-                EntryCounterBadge(
-                  stats: stats,
-                  activeLanguage: provider.language,
-                  compact: true,
-                ),
-                const Spacer(),
-                // Compact DE / EN / ES study language picker (same footprint as before)
-                PopupMenuButton<String>(
-                  padding: EdgeInsets.zero,
-                  tooltip: s.studyLanguageName(provider.language),
-                  onSelected: provider.setLanguage,
-                  itemBuilder: (_) => [
-                    for (final code in EntryModel.supportedLanguages)
-                      PopupMenuItem<String>(
-                        value: code,
-                        child: Row(
-                          children: [
-                            Text(
-                              code.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: provider.language == code
-                                    ? c.accent
-                                    : c.textMuted,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                s.studyLanguageName(code),
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: provider.language == code
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                  color: c.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (provider.language == code)
-                              Icon(Icons.check_rounded, size: 16, color: c.accent),
-                          ],
-                        ),
-                      ),
-                  ],
-                  child: Container(
-                    height: 36,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: c.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: c.border, width: 1),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          provider.language.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: c.textPrimary,
-                            letterSpacing: 0.3,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 15,
-                          color: c.textMuted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _HeaderIconButton(
-                  icon: provider.themeDark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                  tooltip:
-                      provider.themeDark ? s.lightThemeTooltip : s.darkThemeTooltip,
-                  onTap: provider.toggleTheme,
-                ),
-                const SizedBox(width: 2),
-                PopupMenuButton<String>(
-                  padding: EdgeInsets.zero,
-                  icon: Icon(Icons.more_vert_rounded, size: 20, color: c.textSecondary),
-                  onSelected: (value) {
-                    if (value == 'locale') provider.toggleUiLocale();
-                    if (value == 'date') onPickDate();
-                    if (value == 'signout') onSignOut();
-                    if (value == 'delete_account') onDeleteAccount();
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'locale',
-                      child: Row(
-                        children: [
-                          Icon(Icons.translate_rounded, size: 17, color: c.textSecondary),
-                          const SizedBox(width: 10),
-                          Text(
-                            s.uiLanguageMenuLabel,
-                            style: TextStyle(fontSize: 14, color: c.textPrimary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'date',
-                      child: Row(
-                        children: [
-                          Icon(Icons.calendar_today_outlined, size: 17, color: c.textSecondary),
-                          const SizedBox(width: 10),
-                          Text(
-                            s.dateRangeMenuLabel,
-                            style: TextStyle(fontSize: 14, color: c.textPrimary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'signout',
-                      child: Row(
-                        children: [
-                          Icon(Icons.logout_rounded, size: 17, color: c.textSecondary),
-                          const SizedBox(width: 10),
-                          Text(
-                            provider.isGuest ? s.exitGuestConfirm : s.signOutConfirm,
-                            style: TextStyle(fontSize: 14, color: c.textPrimary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (!provider.isGuest) ...[
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: 'delete_account',
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.delete_forever_outlined,
-                              size: 17,
-                              color: c.destructive,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              s.deleteAccount,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: c.destructive,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+          // 1. Clean mobile header: brand + dynamic language picker + compact controls
+          Selector<
+              AppProvider,
+              ({
+                bool isGuest,
+                List<StudyLanguage> languages,
+                StudyLanguage? activeLanguage,
+                EntryStats stats,
+                bool themeDark,
+                bool hasLanguages,
+              })>(
+            selector: (_, p) => (
+              isGuest: p.isGuest,
+              languages: p.languages,
+              activeLanguage: p.activeLanguage,
+              stats: p.stats,
+              themeDark: p.themeDark,
+              hasLanguages: p.hasLanguages,
+            ),
+            builder: (context, state, _) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const _BrandWordmark(fontSize: 22),
+                    if (state.isGuest) ...[
+                      const SizedBox(width: 8),
+                      _GuestPill(label: s.guestBadge),
                     ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          if (provider.syncErrorKind != null)
-            _SyncNoticeBanner(message: s.syncErrorMessage(provider.syncErrorKind!)),
-          if (provider.guestImportSkippedCount > 0)
-            _SyncNoticeBanner(
-              message: s.guestImportSkippedNotice(provider.guestImportSkippedCount),
-            ),
-
-          // 2. Perfectly aligned full-width search bar
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _SearchInput(
-              controller: searchController,
-              query: provider.query,
-              height: 42,
-              hint: s.searchHintMobile,
-              onChanged: provider.setQuery,
-              onClear: () {
-                searchController.clear();
-                provider.setQuery('');
-              },
-            ),
-          ),
-
-          const SizedBox(height: 10),
-
-          // 3. Compact daily date stepper + calendar + visible count
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const QuickDayStepper(compact: true, height: 36),
-                const SizedBox(width: 6),
-                _HeaderIconButton(
-                  icon: Icons.calendar_today_outlined,
-                  tooltip: s.dateFilterTooltip,
-                  active: provider.dateFilterMode != DateFilterMode.none,
-                  size: 36,
-                  onTap: onPickDate,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: hasAdvancedDate
-                        ? _DateFilterTag(provider: provider)
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
+                    const Spacer(),
+                    _LanguagePickerMenu(
+                      languages: state.languages,
+                      activeLanguage: state.activeLanguage,
+                      stats: state.stats,
+                      compact: true,
+                      onSelect: provider.setLanguage,
+                      onAddLanguage: onAddLanguage,
+                      onManageLanguages: onManageLanguages,
+                    ),
+                    const SizedBox(width: 6),
+                    _HeaderIconButton(
+                      icon: state.themeDark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      iconKey: state.themeDark ? 'light' : 'dark',
+                      tooltip: state.themeDark
+                          ? s.lightThemeTooltip
+                          : s.darkThemeTooltip,
+                      onTap: provider.toggleTheme,
+                    ),
+                    const SizedBox(width: 2),
+                    PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        size: 20,
+                        color: c.textSecondary,
+                      ),
+                      onSelected: (value) {
+                        if (value == 'languages') onManageLanguages();
+                        if (value == 'locale') showUiLocalePickerSheet(context);
+                        if (value == 'date') onPickDate();
+                        if (value == 'signout') onSignOut();
+                        if (value == 'delete_account') onDeleteAccount();
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'languages',
+                          child: Row(
                             children: [
+                              Icon(Icons.tune_rounded, size: 17, color: c.textSecondary),
+                              const SizedBox(width: 10),
                               Text(
-                                s.entriesCount(entries.length),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: c.textMuted,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
+                                s.manageLanguages,
+                                style: TextStyle(fontSize: 14, color: c.textPrimary),
                               ),
-                              if (provider.hasActiveFilters) ...[
-                                const SizedBox(width: 8),
-                                GestureDetector(
-                                  onTap: onClearAllFilters,
-                                  child: Text(
-                                    s.clear,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.accent,
-                                    ),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'locale',
+                          child: Row(
+                            children: [
+                              Icon(Icons.translate_rounded, size: 17, color: c.textSecondary),
+                              const SizedBox(width: 10),
+                              Text(
+                                s.uiLanguageMenuLabel,
+                                style: TextStyle(fontSize: 14, color: c.textPrimary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (state.hasLanguages)
+                          PopupMenuItem(
+                            value: 'date',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 17,
+                                  color: c.textSecondary,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  s.dateRangeMenuLabel,
+                                  style: TextStyle(fontSize: 14, color: c.textPrimary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        PopupMenuItem(
+                          value: 'signout',
+                          child: Row(
+                            children: [
+                              Icon(Icons.logout_rounded, size: 17, color: c.textSecondary),
+                              const SizedBox(width: 10),
+                              Text(
+                                state.isGuest ? s.exitGuestConfirm : s.signOutConfirm,
+                                style: TextStyle(fontSize: 14, color: c.textPrimary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!state.isGuest) ...[
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'delete_account',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.delete_forever_outlined,
+                                  size: 17,
+                                  color: c.destructive,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  s.deleteAccount,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.destructive,
                                   ),
                                 ),
                               ],
-                            ],
+                            ),
                           ),
-                  ),
+                        ],
+                      ],
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
 
-          // 4. Compact horizontal pill tag filter strip
-          if (provider.activeTabTags.isNotEmpty) ...[
-            const SizedBox(height: 9),
-            SizedBox(
-              height: 28,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  Center(
-                    child: _FilterTagChip(
-                      label: s.all,
-                      selected: provider.activeTags.isEmpty,
-                      compact: true,
-                      onTap: provider.clearTags,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  for (final tag in provider.activeTabTags) ...[
-                    Center(
-                      child: _FilterTagChip(
-                        label: '#$tag',
-                        selected: provider.activeTags.contains(tag),
-                        compact: true,
-                        onTap: () => provider.toggleTag(tag),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                  ],
-                ],
-              ),
-            ),
-          ],
+          const _SyncBannersSection(),
 
-          const SizedBox(height: 10),
-
-          // 5. Spacious vertical reading feed with smooth AnimatedSwitcher
           Expanded(
-            child: WortloomContentSwitcher(
-              switchKey: switchKey,
-              child: entries.isEmpty
-                  ? SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
-                      child: _EditorialEmptyState(
-                        hasFilters: provider.hasActiveFilters,
-                        activeType: provider.activeType,
-                        onNew: onNew,
-                        onClearFilters: onClearAllFilters,
+            child: Selector<AppProvider, bool>(
+              selector: (_, p) => p.hasLanguages,
+              builder: (context, hasLanguages, _) {
+                if (!hasLanguages) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                    child: _NoLanguagesEmptyState(onAddLanguage: onAddLanguage),
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 2. Full-width search bar
+                    Selector<AppProvider, bool>(
+                      selector: (_, p) => p.query.isNotEmpty,
+                      builder: (context, hasQuery, _) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _SearchInput(
+                          controller: searchController,
+                          hasQuery: hasQuery,
+                          height: 42,
+                          hint: s.searchHintMobile,
+                          onChanged: provider.setQuery,
+                          onClear: () {
+                            searchController.clear();
+                            provider.setQuery('');
+                          },
+                        ),
                       ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                      itemCount: entries.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (_, index) {
-                        final entry = entries[index];
-                        return StaggeredEntrance(
-                          key: ValueKey('m_anim_${entry.id}'),
-                          index: index,
-                          child: EntryCard(
-                            key: ValueKey(entry.id),
-                            entry: entry,
-                            isDesktop: false,
-                            activeTags: provider.activeTags,
-                            onTagTap: provider.toggleTag,
-                            onCopy: () => onCopy(entry),
-                            onEdit: () => onEdit(entry),
-                            onDelete: () => onDelete(entry),
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    // 3. Fixed-width day stepper + calendar + single summary/filter pill
+                    Selector<
+                        AppProvider,
+                        ({
+                          DateFilterMode dateFilterMode,
+                          DateTime? primaryDate,
+                          DateTime? secondaryDate,
+                          bool hasActiveFilters,
+                          int resultCount,
+                          EntryStats stats,
+                          List<StudyLanguage> languages,
+                          String language,
+                        })>(
+                      selector: (_, p) => (
+                        dateFilterMode: p.dateFilterMode,
+                        primaryDate: p.primaryDate,
+                        secondaryDate: p.secondaryDate,
+                        hasActiveFilters: p.hasActiveFilters,
+                        resultCount: p.filteredEntries.length,
+                        stats: p.stats,
+                        languages: p.languages,
+                        language: p.language,
+                      ),
+                      builder: (context, state, _) {
+                        final hasAdvancedDate =
+                            state.dateFilterMode != DateFilterMode.none &&
+                                state.dateFilterMode != DateFilterMode.onDay;
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              const QuickDayStepper(compact: true, height: 36),
+                              const SizedBox(width: 8),
+                              _HeaderIconButton(
+                                icon: Icons.calendar_today_outlined,
+                                tooltip: s.dateFilterTooltip,
+                                active: state.dateFilterMode != DateFilterMode.none,
+                                size: 36,
+                                onTap: onPickDate,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: hasAdvancedDate
+                                      ? _DateFilterTag(
+                                          mode: state.dateFilterMode,
+                                          primaryDate: state.primaryDate,
+                                          secondaryDate: state.secondaryDate,
+                                          onClear: provider.clearDateFilter,
+                                        )
+                                      : state.hasActiveFilters
+                                          ? Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                AnimatedSwitcher(
+                                                  duration: AppMotion.microOf(context),
+                                                  switchInCurve: AppMotion.curve,
+                                                  switchOutCurve: AppMotion.exitCurve,
+                                                  child: Text(
+                                                    s.resultsCount(state.resultCount),
+                                                    key: ValueKey<int>(state.resultCount),
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w500,
+                                                      color: c.textMuted,
+                                                      fontFeatures: const [
+                                                        FontFeature.tabularFigures(),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                GestureDetector(
+                                                  onTap: onClearAllFilters,
+                                                  child: Text(
+                                                    s.clear,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: c.accentText,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : StatsSummaryPill(
+                                              stats: state.stats,
+                                              languages: state.languages,
+                                              activeLanguage: state.language,
+                                              compact: true,
+                                            ),
+                                ),
+                              ),
+                            ],
                           ),
                         );
                       },
                     ),
+
+                    // 4. Compact horizontal lazy pill tag filter strip
+                    Selector<AppProvider, ({List<String> tags, Set<String> activeTags})>(
+                      selector: (_, p) => (
+                        tags: p.activeTabTags,
+                        activeTags: p.activeTags,
+                      ),
+                      builder: (context, state, _) {
+                        if (state.tags.isEmpty) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 9),
+                          child: SizedBox(
+                            height: 28,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              itemCount: state.tags.length + 1,
+                              separatorBuilder: (_, _) => const SizedBox(width: 5),
+                              itemBuilder: (_, index) {
+                                if (index == 0) {
+                                  return Center(
+                                    child: _FilterTagChip(
+                                      label: s.all,
+                                      selected: state.activeTags.isEmpty,
+                                      compact: true,
+                                      onTap: provider.clearTags,
+                                    ),
+                                  );
+                                }
+                                final tag = state.tags[index - 1];
+                                return Center(
+                                  child: _FilterTagChip(
+                                    label: '#$tag',
+                                    selected: state.activeTags.contains(tag),
+                                    compact: true,
+                                    onTap: () => provider.toggleTag(tag),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    // 5. Spacious vertical reading feed with smooth AnimatedSwitcher
+                    Expanded(
+                      child: Selector<
+                          AppProvider,
+                          ({
+                            List<EntryModel> entries,
+                            Set<String> activeTags,
+                            bool hasActiveFilters,
+                            String activeType,
+                            String switchKey,
+                          })>(
+                        selector: (_, p) {
+                          final entries = p.filteredEntries;
+                          return (
+                            entries: entries,
+                            activeTags: p.activeTags,
+                            hasActiveFilters: p.hasActiveFilters,
+                            activeType: p.activeType,
+                            switchKey: _workspaceSwitchKey(
+                              p,
+                              isEmpty: entries.isEmpty,
+                            ),
+                          );
+                        },
+                        builder: (context, state, _) {
+                          final entries = state.entries;
+                          return WortloomContentSwitcher(
+                            switchKey: state.switchKey,
+                            child: entries.isEmpty
+                                ? SingleChildScrollView(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                      vertical: 32,
+                                    ),
+                                    child: _EditorialEmptyState(
+                                      hasFilters: state.hasActiveFilters,
+                                      activeType: state.activeType,
+                                      onNew: onNew,
+                                      onClearFilters: onClearAllFilters,
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                                    itemCount: entries.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: 12),
+                                    itemBuilder: (_, index) {
+                                      final entry = entries[index];
+                                      return StaggeredEntrance(
+                                        key: ValueKey('m_anim_${entry.id}'),
+                                        index: index,
+                                        child: EntryCard(
+                                          key: ValueKey(entry.id),
+                                          entry: entry,
+                                          isDesktop: false,
+                                          activeTags: state.activeTags,
+                                          onTagTap: provider.toggleTag,
+                                          onCopy: () => onCopy(entry),
+                                          onEdit: () => onEdit(entry),
+                                          onDelete: () => onDelete(entry),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1374,13 +1844,44 @@ class _MobileErgonomicLayout extends StatelessWidget {
   }
 }
 
+class _MobileBottomDockSection extends StatelessWidget {
+  final VoidCallback onNew;
+
+  const _MobileBottomDockSection({required this.onNew});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = appProviderOf(context);
+    return Selector<AppProvider, ({bool hasLanguages, String activeType, EntryStats stats})>(
+      selector: (_, p) => (
+        hasLanguages: p.hasLanguages,
+        activeType: p.activeType,
+        stats: p.stats,
+      ),
+      builder: (context, state, _) {
+        if (!state.hasLanguages) return const SizedBox.shrink();
+        return _MobileBottomDock(
+          activeType: state.activeType,
+          stats: state.stats,
+          onSelectType: provider.setType,
+          onNew: onNew,
+        );
+      },
+    );
+  }
+}
+
 /// One-handed bottom dock with category switcher + integrated primary `+` CTA.
 class _MobileBottomDock extends StatelessWidget {
-  final AppProvider provider;
+  final String activeType;
+  final EntryStats stats;
+  final ValueChanged<String> onSelectType;
   final VoidCallback onNew;
 
   const _MobileBottomDock({
-    required this.provider,
+    required this.activeType,
+    required this.stats,
+    required this.onSelectType,
     required this.onNew,
   });
 
@@ -1394,7 +1895,6 @@ class _MobileBottomDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
-    final stats = provider.stats;
 
     return Container(
       decoration: BoxDecoration(
@@ -1413,27 +1913,35 @@ class _MobileBottomDock extends StatelessWidget {
                     icon: item.icon,
                     label: s.categoryPlural(item.value),
                     count: stats.countForType(item.value),
-                    active: provider.activeType == item.value,
-                    onTap: () => provider.setType(item.value),
+                    active: activeType == item.value,
+                    onTap: () => onSelectType(item.value),
                   ),
                 ),
               const SizedBox(width: 8),
               Tooltip(
                 message: s.addNewEntryTooltip,
-                child: Material(
-                  color: c.accentSolidBg,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: onNew,
-                    borderRadius: BorderRadius.circular(14),
-                    child: SizedBox(
-                      width: 48,
-                      height: 46,
-                      child: Icon(
-                        Icons.add_rounded,
-                        size: 24,
-                        color: c.accentOnSolid,
+                child: HoverInteractive(
+                  onTap: onNew,
+                  builder: (context, hovered, pressed) => AnimatedContainer(
+                    duration: AppMotion.microOf(context),
+                    curve: AppMotion.curve,
+                    width: 48,
+                    height: 46,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: pressed
+                          ? c.accentSolidBg.withValues(alpha: 0.85)
+                          : c.accentSolidBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: hovered ? c.accentBorder : Colors.transparent,
+                        width: 1,
                       ),
+                    ),
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 24,
+                      color: c.accentOnSolid,
                     ),
                   ),
                 ),
@@ -1464,57 +1972,58 @@ class _BottomCategoryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.curve,
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-          decoration: BoxDecoration(
-            color: active ? c.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+    final micro = AppMotion.microOf(context);
+    return HoverInteractive(
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: micro,
+        curve: AppMotion.curve,
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+        decoration: BoxDecoration(
+          color: active ? c.accentSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: active ? c.accentBorder : Colors.transparent,
+            width: 1,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 18,
-                    color: active ? c.accent : c.textMuted,
-                  ),
-                  if (count > 0) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: active ? c.accent : c.textMuted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? c.accent : c.textSecondary,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: active ? c.accentText : c.textMuted,
                 ),
+                if (count > 0) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: active ? c.accentText : c.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? c.accentText : c.textSecondary,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1563,7 +2072,7 @@ class _BrandWordmark extends StatelessWidget {
 
 class _SearchInput extends StatelessWidget {
   final TextEditingController controller;
-  final String query;
+  final bool hasQuery;
   final double height;
   final String hint;
   final ValueChanged<String> onChanged;
@@ -1571,7 +2080,7 @@ class _SearchInput extends StatelessWidget {
 
   const _SearchInput({
     required this.controller,
-    required this.query,
+    required this.hasQuery,
     required this.height,
     required this.hint,
     required this.onChanged,
@@ -1589,6 +2098,9 @@ class _SearchInput extends StatelessWidget {
       child: TextField(
         controller: controller,
         onChanged: onChanged,
+        inputFormatters: [
+          LengthLimitingTextInputFormatter(200),
+        ],
         textAlignVertical: TextAlignVertical.center,
         textInputAction: TextInputAction.search,
         style: TextStyle(fontSize: compact ? 12.5 : 13.5, color: c.textPrimary),
@@ -1608,7 +2120,7 @@ class _SearchInput extends StatelessWidget {
             minWidth: compact ? 30 : height,
             minHeight: height,
           ),
-          suffixIcon: query.isNotEmpty
+          suffixIcon: hasQuery
               ? IconButton(
                   onPressed: onClear,
                   icon: Icon(Icons.close_rounded, size: 15, color: c.textMuted),
@@ -1640,6 +2152,7 @@ class _SearchInput extends StatelessWidget {
 
 class _HeaderIconButton extends StatelessWidget {
   final IconData icon;
+  final String? iconKey;
   final String tooltip;
   final VoidCallback onTap;
   final bool active;
@@ -1648,6 +2161,7 @@ class _HeaderIconButton extends StatelessWidget {
 
   const _HeaderIconButton({
     required this.icon,
+    this.iconKey,
     required this.tooltip,
     required this.onTap,
     this.active = false,
@@ -1658,12 +2172,13 @@ class _HeaderIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
+    final micro = AppMotion.microOf(context);
     return Tooltip(
       message: tooltip,
       child: HoverInteractive(
         onTap: onTap,
         builder: (context, hovered, _) => AnimatedContainer(
-          duration: AppMotion.fast,
+          duration: micro,
           curve: AppMotion.curve,
           width: size,
           height: size,
@@ -1675,17 +2190,30 @@ class _HeaderIconButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(size <= 34 ? 8.5 : 10),
             border: Border.all(
               color: active
-                  ? c.accent.withValues(alpha: 0.35)
-                  : (hovered ? c.border : Colors.transparent),
+                  ? c.accentBorder
+                  : (hovered ? c.borderStrong : Colors.transparent),
               width: 1,
             ),
           ),
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: active
-                ? c.accent
-                : (hovered ? c.textPrimary : c.textSecondary),
+          child: AnimatedSwitcher(
+            duration: micro,
+            switchInCurve: AppMotion.curve,
+            switchOutCurve: AppMotion.exitCurve,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+                child: child,
+              ),
+            ),
+            child: Icon(
+              icon,
+              key: ValueKey<Object>(iconKey ?? icon),
+              size: iconSize,
+              color: active
+                  ? c.accentText
+                  : (hovered ? c.textPrimary : c.textSecondary),
+            ),
           ),
         ),
       ),
@@ -1818,7 +2346,7 @@ class _FilterTagChip extends StatelessWidget {
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         padding: compact
             ? const EdgeInsets.symmetric(horizontal: 9, vertical: 3)
@@ -1830,27 +2358,32 @@ class _FilterTagChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
             color: selected
-                ? c.accent.withValues(alpha: 0.4)
+                ? c.accentBorder
                 : (hovered ? c.borderStrong : c.border),
             width: 0.9,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 11.5 : 12,
-                height: 1.2,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? c.accent : c.textSecondary,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 220),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 11.5 : 12,
+                    height: 1.2,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? c.accentText : c.textSecondary,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1944,8 +2477,9 @@ class _DesktopAccountMenuButton extends StatelessWidget {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: HoverInteractive(
+          focusable: false,
           builder: (context, hovered, _) => AnimatedContainer(
-            duration: AppMotion.fast,
+            duration: AppMotion.microOf(context),
             curve: AppMotion.curve,
             width: 32,
             height: 32,
@@ -1954,7 +2488,7 @@ class _DesktopAccountMenuButton extends StatelessWidget {
               color: hovered ? c.surfaceHover : Colors.transparent,
               borderRadius: BorderRadius.circular(8.5),
               border: Border.all(
-                color: hovered ? c.border : Colors.transparent,
+                color: hovered ? c.borderStrong : Colors.transparent,
                 width: 1,
               ),
             ),
@@ -2223,17 +2757,24 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
 }
 
 class _DateFilterTag extends StatelessWidget {
-  final AppProvider provider;
+  final DateFilterMode mode;
+  final DateTime? primaryDate;
+  final DateTime? secondaryDate;
+  final VoidCallback onClear;
 
-  const _DateFilterTag({required this.provider});
+  const _DateFilterTag({
+    required this.mode,
+    required this.primaryDate,
+    required this.secondaryDate,
+    required this.onClear,
+  });
 
   bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
   String _label(AppStrings s) {
-    final mode = provider.dateFilterMode;
-    final p = provider.primaryDate;
-    final sec = provider.secondaryDate;
+    final p = primaryDate;
+    final sec = secondaryDate;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
@@ -2271,7 +2812,7 @@ class _DateFilterTag extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.accentSoft,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: c.accent.withValues(alpha: 0.35), width: 1),
+        border: Border.all(color: c.accentBorder, width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2284,14 +2825,14 @@ class _DateFilterTag extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: c.accent,
+                color: c.accentText,
               ),
             ),
           ),
           const SizedBox(width: 4),
           GestureDetector(
-            onTap: provider.clearDateFilter,
-            child: Icon(Icons.close_rounded, size: 13.5, color: c.accent),
+            onTap: onClear,
+            child: Icon(Icons.close_rounded, size: 13.5, color: c.accentText),
           ),
         ],
       ),
@@ -2347,6 +2888,108 @@ class _EditorialEmptyState extends StatelessWidget {
     required this.onClearFilters,
   });
 
+  IconData _emptyIcon() {
+    if (hasFilters) return Icons.filter_list_off_rounded;
+    switch (activeType) {
+      case 'grammar':
+        return Icons.menu_book_outlined;
+      case 'sentence':
+        return Icons.format_quote_outlined;
+      default:
+        return Icons.bookmark_border_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = WortloomColors.of(context);
+    final s = AppStrings.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: c.border, width: 1),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: hasFilters ? c.surfaceSubtle : c.accentSoft,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: hasFilters ? c.border : c.accentBorder,
+                      width: 1,
+                    ),
+                  ),
+                  child: Icon(
+                    _emptyIcon(),
+                    size: 22,
+                    color: hasFilters ? c.textMuted : c.accentText,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  hasFilters
+                      ? s.noMatchingEntriesTitle
+                      : s.emptyCategoryTitle(activeType),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.25,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  hasFilters
+                      ? s.noMatchingEntriesBody
+                      : s.emptyCategoryBody(activeType),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: c.textMuted,
+                    height: 1.55,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                if (hasFilters)
+                  OutlinedButton.icon(
+                    onPressed: onClearFilters,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(s.clearFilters),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: onNew,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(s.addFirstEntry),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Welcoming empty state shown when the user has not added any study language yet.
+class _NoLanguagesEmptyState extends StatelessWidget {
+  final VoidCallback onAddLanguage;
+
+  const _NoLanguagesEmptyState({required this.onAddLanguage});
+
   @override
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
@@ -2356,62 +2999,60 @@ class _EditorialEmptyState extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 64),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: c.border, width: 1),
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: c.border, width: 1),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: c.accentSoft,
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(color: c.accentBorder, width: 1),
+                  ),
+                  child: Icon(
+                    Icons.translate_rounded,
+                    size: 24,
+                    color: c.accentText,
+                  ),
                 ),
-                child: Icon(
-                  hasFilters ? Icons.search_off_rounded : Icons.edit_note_rounded,
-                  size: 22,
-                  color: c.textMuted,
+                const SizedBox(height: 18),
+                Text(
+                  s.noLanguagesTitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    color: c.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                hasFilters
-                    ? s.noMatchingEntriesTitle
-                    : s.emptyCategoryTitle(activeType),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.25,
-                  color: c.textPrimary,
+                const SizedBox(height: 8),
+                Text(
+                  s.noLanguagesBody,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: c.textMuted,
+                    height: 1.55,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                hasFilters
-                    ? s.noMatchingEntriesBody
-                    : s.emptyCategoryBody(activeType),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: c.textMuted,
-                  height: 1.55,
-                ),
-              ),
-              const SizedBox(height: 18),
-              if (hasFilters)
-                OutlinedButton(
-                  onPressed: onClearFilters,
-                  child: Text(s.clearFilters),
-                )
-              else
+                const SizedBox(height: 22),
                 FilledButton.icon(
-                  onPressed: onNew,
+                  onPressed: onAddLanguage,
                   icon: const Icon(Icons.add_rounded, size: 18),
-                  label: Text(s.addFirstEntry),
+                  label: Text(s.addFirstLanguage),
                 ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

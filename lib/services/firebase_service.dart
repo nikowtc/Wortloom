@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:wortloom/l10n/app_strings.dart';
 import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/models/language_model.dart';
 
 /// Thin wrapper over Firebase Auth + Cloud Firestore for Wortloom.
 ///
@@ -115,19 +116,27 @@ class FirebaseService {
     final uid = user.uid;
     final entriesCol =
         _firestore.collection('users').doc(uid).collection('entries');
+    final languagesCol =
+        _firestore.collection('users').doc(uid).collection('languages');
 
-    // 2) Batch-delete all documents under users/{uid}/entries (max 450 ops per
-    //    batch to stay safely under Firestore's 500-write batch limit). Read
-    //    from the server so entries missing from the local cache are included.
-    final snapshot =
+    // 2) Batch-delete all documents under users/{uid}/entries and
+    //    users/{uid}/languages (max 450 ops per batch to stay safely under
+    //    Firestore's 500-write batch limit). Read from the server so items
+    //    missing from the local cache are included.
+    final entriesSnapshot =
         await entriesCol.get(const GetOptions(source: Source.server));
-    final docs = snapshot.docs;
+    final languagesSnapshot =
+        await languagesCol.get(const GetOptions(source: Source.server));
+    final allRefs = <DocumentReference<Map<String, dynamic>>>[
+      for (final d in entriesSnapshot.docs) d.reference,
+      for (final d in languagesSnapshot.docs) d.reference,
+    ];
     const chunkSize = 450;
-    for (var i = 0; i < docs.length; i += chunkSize) {
-      final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+    for (var i = 0; i < allRefs.length; i += chunkSize) {
+      final end = (i + chunkSize < allRefs.length) ? i + chunkSize : allRefs.length;
       final batch = _firestore.batch();
       for (var j = i; j < end; j++) {
-        batch.delete(docs[j].reference);
+        batch.delete(allRefs[j]);
       }
       await batch.commit();
     }
@@ -224,6 +233,125 @@ class FirebaseService {
     final uid = _auth.currentUser?.uid;
     if (uid == null || uid.isEmpty) return null;
     return _firestore.collection('users').doc(uid).collection('entries');
+  }
+
+  /// Returns the authenticated user's isolated languages collection: `users/{uid}/languages`.
+  CollectionReference<Map<String, dynamic>>? _userLanguagesCollection() {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return null;
+    return _firestore.collection('users').doc(uid).collection('languages');
+  }
+
+  /// Stream of all configured study languages (`users/{uid}/languages`),
+  /// ordered by [StudyLanguage.sortOrder] ascending.
+  Stream<List<StudyLanguage>> languagesStream() {
+    final collection = _userLanguagesCollection();
+    if (collection == null) {
+      return Stream<List<StudyLanguage>>.value(const <StudyLanguage>[]);
+    }
+    return collection
+        .orderBy('sortOrder')
+        .snapshots()
+        .map((snapshot) {
+          final languages = <StudyLanguage>[];
+          for (final doc in snapshot.docs) {
+            try {
+              languages.add(StudyLanguage.fromFirestore(doc.id, doc.data()));
+            } catch (e) {
+              if (kDebugMode) {
+                debugPrint('Wortloom: skipped malformed language ${doc.id}: $e');
+              }
+            }
+          }
+          return languages;
+        });
+  }
+
+  /// Creates or updates a user-configured language notebook.
+  Future<void> saveLanguage(StudyLanguage language) async {
+    final collection = _userLanguagesCollection();
+    if (collection == null) {
+      throw StateError('Cannot save language to Firestore without an authenticated user.');
+    }
+    final writeFuture = collection
+        .doc(language.code)
+        .set(language.toFirestore(), SetOptions(merge: true));
+    try {
+      await writeFuture.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      unawaited(
+        writeFuture.catchError((Object e) {
+          if (kDebugMode) {
+            debugPrint('Wortloom: deferred saveLanguage sync failed: $e');
+          }
+        }),
+      );
+    }
+  }
+
+  /// Deletes a language notebook and, when [deleteEntries] is true, deletes all
+  /// entries belonging to [code] in Firestore batches.
+  Future<void> deleteLanguage(String code, {bool deleteEntries = false}) async {
+    final langCol = _userLanguagesCollection();
+    final entriesCol = _userEntriesCollection();
+    if (langCol == null || entriesCol == null) return;
+
+    final clean = code.trim().toLowerCase();
+    if (clean.isEmpty) return;
+
+    if (deleteEntries) {
+      final snap = await entriesCol.where('language', isEqualTo: clean).get();
+      final docs = snap.docs;
+      const chunkSize = 450;
+      for (var i = 0; i < docs.length; i += chunkSize) {
+        final end = (i + chunkSize < docs.length) ? i + chunkSize : docs.length;
+        final batch = _firestore.batch();
+        for (var j = i; j < end; j++) {
+          batch.delete(docs[j].reference);
+        }
+        await batch.commit();
+      }
+    }
+
+    final deleteFuture = langCol.doc(clean).delete();
+    try {
+      await deleteFuture.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      unawaited(
+        deleteFuture.catchError((Object e) {
+          if (kDebugMode) {
+            debugPrint('Wortloom: deferred deleteLanguage sync failed: $e');
+          }
+        }),
+      );
+    }
+  }
+
+  /// Copies local guest language notebooks into `users/{uid}/languages` without
+  /// overwriting existing cloud configurations.
+  Future<void> importGuestLanguages(List<StudyLanguage> languages) async {
+    final collection = _userLanguagesCollection();
+    if (collection == null || languages.isEmpty) return;
+
+    for (final lang in languages) {
+      if (!lang.fitsCloudLimits) continue;
+      final docRef = collection.doc(lang.code);
+      try {
+        await _firestore.runTransaction<void>(
+          (tx) async {
+            final snap = await tx.get(docRef);
+            if (!snap.exists) {
+              tx.set(docRef, lang.toFirestore());
+            }
+          },
+          timeout: const Duration(seconds: 10),
+        );
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('Wortloom: skipped guest language import (${lang.code}): $e');
+        }
+      }
+    }
   }
 
   /// Stream of all entries for the authenticated user (`users/{uid}/entries`),

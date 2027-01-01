@@ -1,11 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:wortloom/models/language_model.dart';
 import 'package:wortloom/utils/text_normalizer.dart';
 
 /// A single notebook entry: word, grammar rule, or example sentence.
-/// Trilingual study notebook: German ('de'), English ('en'), or Spanish ('es').
+/// Belongs to any user-configured [StudyLanguage] code (e.g. 'de', 'ru', 'fr', etc.).
 class EntryModel {
-  static const List<String> supportedLanguages = ['de', 'en', 'es'];
+  static const List<String> legacyDefaultLanguages = ['de', 'en', 'es'];
 
   // Size limits enforced by firestore.rules for users/{uid}/entries.
   // Keep these values in sync with the rules file.
@@ -13,15 +14,40 @@ class EntryModel {
   static const int maxSubTextLength = 20000;
   static const int maxSearchKeyLength = 60000;
   static const int maxTags = 100;
+  static const int maxTagLength = 60;
+
+  static final RegExp _controlCharsRegex = RegExp(r'[\x00-\x1F\x7F]');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+
+  /// Normalizes a single tag string for storage and Firestore rules compliance:
+  /// strips control characters, collapses whitespace, trims, and enforces length.
+  static String sanitizeTag(String raw) {
+    var cleaned = raw.replaceAll(_controlCharsRegex, ' ').trim();
+    if (cleaned.startsWith('#')) {
+      cleaned = cleaned.substring(1).trim();
+    }
+    cleaned = cleaned.replaceAll(_whitespaceRegex, ' ');
+    if (cleaned.length > maxTagLength) {
+      cleaned = cleaned.substring(0, maxTagLength).trimRight();
+    }
+    return cleaned;
+  }
 
   /// Whether this entry's content passes the Firestore rules size limits.
   bool get fitsCloudLimits {
     final key = buildSearchKey(mainText, subText);
-    return mainText.isNotEmpty &&
+    return StudyLanguage.isValidCode(language) &&
+        mainText.isNotEmpty &&
         mainText.length <= maxMainTextLength &&
         subText.length <= maxSubTextLength &&
         key.length <= maxSearchKeyLength &&
-        tags.length <= maxTags;
+        tags.length <= maxTags &&
+        tags.every(
+          (t) =>
+              t.isNotEmpty &&
+              t.length <= maxTagLength &&
+              !_controlCharsRegex.hasMatch(t),
+        );
   }
 
   /// Whether [id] can be used verbatim as a Firestore document ID.
@@ -41,6 +67,14 @@ class EntryModel {
   final String searchKey;
   final List<String> tags;
   final DateTime createdAt;
+
+  /// Lazily computed normalized tags so search filtering avoids re-normalizing
+  /// every entry's tags on each keystroke without changing the Firestore schema.
+  late final List<String> normalizedTags = tags.isEmpty
+      ? const <String>[]
+      : List<String>.unmodifiable(
+          tags.map(TextNormalizer.normalize),
+        );
 
   EntryModel({
     required this.id,
@@ -62,8 +96,7 @@ class EntryModel {
   }
 
   static String sanitizeLanguage(dynamic raw) {
-    if (raw is String && supportedLanguages.contains(raw)) return raw;
-    return 'de';
+    return StudyLanguage.sanitizeCode(raw, fallback: 'de');
   }
 
   static String _sanitizeType(dynamic raw) {
@@ -79,9 +112,18 @@ class EntryModel {
     final seen = <String>{};
     for (final item in raw) {
       if (item == null) continue;
-      final tag = item.toString().trim();
-      if (tag.isNotEmpty && seen.add(tag)) {
-        result.add(tag);
+      final tag = item
+          .toString()
+          .replaceAll(_controlCharsRegex, ' ')
+          .replaceAll(_whitespaceRegex, ' ')
+          .trim();
+      if (tag.isEmpty) continue;
+      final bounded = tag.length > maxTagLength
+          ? tag.substring(0, maxTagLength).trimRight()
+          : tag;
+      if (bounded.isNotEmpty && seen.add(bounded)) {
+        result.add(bounded);
+        if (result.length >= maxTags) break;
       }
     }
     return List<String>.unmodifiable(result);
@@ -134,7 +176,7 @@ class EntryModel {
       'mainText': mainText,
       'subText': subText,
       'searchKey': searchKey.isNotEmpty ? searchKey : buildSearchKey(mainText, subText),
-      'tags': tags,
+      'tags': _sanitizeTags(tags),
     };
     if (!isUpdate) {
       map['createdAt'] = FieldValue.serverTimestamp();

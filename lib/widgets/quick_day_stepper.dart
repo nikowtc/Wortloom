@@ -51,9 +51,10 @@ class QuickDayStepper extends StatelessWidget {
         final active = mode != DateFilterMode.none;
         final effectiveHeight = height ?? (compact ? 36.0 : 32.0);
         final btnSize = effectiveHeight - 4.0;
+        final micro = AppMotion.microOf(context);
 
         return AnimatedContainer(
-          duration: AppMotion.fast,
+          duration: micro,
           curve: AppMotion.curve,
           height: effectiveHeight,
           padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -61,7 +62,7 @@ class QuickDayStepper extends StatelessWidget {
             color: active ? c.accentSoft : c.surface,
             borderRadius: BorderRadius.circular(9),
             border: Border.all(
-              color: active ? c.accent.withValues(alpha: 0.35) : c.border,
+              color: active ? c.accentBorder : c.border,
               width: 1,
             ),
           ),
@@ -75,7 +76,7 @@ class QuickDayStepper extends StatelessWidget {
                 onTap: provider.stepDayPrevious,
                 disabled: false,
                 size: btnSize,
-                activeColor: active ? c.accent : c.textSecondary,
+                activeColor: active ? c.accentText : c.textSecondary,
                 disabledColor: c.textMuted.withValues(alpha: 0.35),
               ),
               Material(
@@ -83,27 +84,31 @@ class QuickDayStepper extends StatelessWidget {
                 child: InkWell(
                   onTap: provider.toggleTodayFilter,
                   borderRadius: BorderRadius.circular(7),
-                  child: Container(
+                  child: SizedBox(
+                    width: compact ? 78 : 88,
                     height: btnSize,
-                    alignment: Alignment.center,
-                    padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 8),
-                    child: AnimatedSwitcher(
-                      duration: AppMotion.fast,
-                      switchInCurve: AppMotion.curve,
-                      switchOutCurve: AppMotion.exitCurve,
-                      transitionBuilder: (child, animation) => FadeTransition(
-                        opacity: animation,
-                        child: child,
-                      ),
-                      child: Text(
-                        label,
-                        key: ValueKey<String>(label),
-                        style: TextStyle(
-                          fontSize: compact ? 12 : 12.5,
-                          fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                          letterSpacing: -0.1,
-                          color: active ? c.accent : c.textSecondary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: micro,
+                        switchInCurve: AppMotion.curve,
+                        switchOutCurve: AppMotion.exitCurve,
+                        transitionBuilder: (child, animation) => FadeTransition(
+                          opacity: animation,
+                          child: child,
+                        ),
+                        child: Text(
+                          label,
+                          key: ValueKey<String>(label),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: compact ? 12 : 12.5,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                            letterSpacing: -0.1,
+                            color: active ? c.accentText : c.textSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
@@ -116,7 +121,7 @@ class QuickDayStepper extends StatelessWidget {
                 onTap: active ? provider.stepDayNext : null,
                 disabled: !active,
                 size: btnSize,
-                activeColor: active ? c.accent : c.textSecondary,
+                activeColor: active ? c.accentText : c.textSecondary,
                 disabledColor: c.textMuted.withValues(alpha: 0.3),
               ),
             ],

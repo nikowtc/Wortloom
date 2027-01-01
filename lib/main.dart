@@ -1,8 +1,11 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:intl/date_symbol_data_local.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wortloom/firebase_options.dart';
+import 'package:wortloom/l10n/app_strings.dart';
 import 'package:wortloom/providers/app_provider.dart';
 import 'package:wortloom/screens/email_verification_screen.dart';
 import 'package:wortloom/screens/home_screen.dart';
@@ -10,25 +13,41 @@ import 'package:wortloom/screens/login_screen.dart';
 import 'package:wortloom/services/firebase_service.dart' as wortloom_firebase;
 import 'package:wortloom/theme/app_motion.dart';
 import 'package:wortloom/theme/app_theme.dart';
-import 'package:provider/provider.dart';
+import 'package:wortloom/utils/date_locale_loader.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Firebase initialization (desktop, android, ios).
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  SharedPreferences? prefs;
 
-  // Date formatting symbols for both Turkish and English locales.
+  // Run independent startup tasks (Firebase + SharedPreferences) in parallel.
   await Future.wait([
-    initializeDateFormatting('tr_TR', null),
-    initializeDateFormatting('en_US', null),
+    Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ),
+    SharedPreferences.getInstance().then<void>((instance) {
+      prefs = instance;
+    }).catchError((Object e) {
+      if (kDebugMode) {
+        debugPrint('Wortloom: SharedPreferences unavailable at startup: $e');
+      }
+    }),
   ]);
+
+  // Initialize date formatting symbols ONLY for the active UI locale;
+  // other locales load lazily on demand in AppProvider.setUiLocale().
+  final savedUiLocale = prefs?.getString('ui_locale');
+  final initialLocale = AppLocale.isSupported(savedUiLocale)
+      ? AppLocale.fromCode(savedUiLocale)
+      : AppLocale.tr;
+  await DateLocaleLoader.ensureLoaded(initialLocale);
 
   runApp(
     ChangeNotifierProvider(
-      create: (_) => AppProvider(wortloom_firebase.FirebaseService.instance),
+      create: (_) => AppProvider(
+        wortloom_firebase.FirebaseService.instance,
+        initialPrefs: prefs,
+      ),
       child: const WortloomApp(),
     ),
   );
@@ -81,19 +100,38 @@ class WortloomApp extends StatelessWidget {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          supportedLocales: const [
-            Locale('tr', 'TR'),
-            Locale('en', 'US'),
+          supportedLocales: [
+            for (final loc in AppLocale.values) loc.materialLocale,
           ],
           locale: state.locale,
-          home: AnimatedSwitcher(
-            duration: AppMotion.normal,
-            switchInCurve: AppMotion.curve,
-            switchOutCurve: AppMotion.exitCurve,
-            child: KeyedSubtree(
-              key: ValueKey<String>(homeKey),
-              child: home,
-            ),
+          home: Builder(
+            builder: (appContext) {
+              final reduced = AppMotion.reduceMotion(appContext);
+              return AnimatedSwitcher(
+                duration: AppMotion.pageOf(appContext),
+                reverseDuration: AppMotion.microOf(appContext),
+                switchInCurve: AppMotion.curve,
+                switchOutCurve: AppMotion.exitCurve,
+                transitionBuilder: (child, animation) {
+                  if (reduced) return child;
+                  final slide = Tween<Offset>(
+                    begin: AppMotion.subtleSlideOffset,
+                    end: Offset.zero,
+                  ).animate(animation);
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: slide,
+                      child: child,
+                    ),
+                  );
+                },
+                child: KeyedSubtree(
+                  key: ValueKey<String>(homeKey),
+                  child: home,
+                ),
+              );
+            },
           ),
         );
       },

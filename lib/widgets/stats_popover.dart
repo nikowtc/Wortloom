@@ -1,106 +1,148 @@
 import 'package:flutter/material.dart';
 import 'package:wortloom/l10n/app_strings.dart';
+import 'package:wortloom/models/language_model.dart';
 import 'package:wortloom/providers/app_provider.dart';
 import 'package:wortloom/theme/app_motion.dart';
 import 'package:wortloom/theme/app_theme.dart';
 
-/// Quiet, understated total-entry counter pill shown near the top header.
+/// Opens the notebook statistics breakdown dialog (desktop) or sheet (mobile).
+void showStatsBreakdown(
+  BuildContext context, {
+  required EntryStats stats,
+  required List<StudyLanguage> languages,
+  required String activeLanguage,
+}) {
+  final isDesktop = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
+  if (isDesktop) {
+    showWortloomDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 396),
+          child: _StatsBreakdownCard(
+            stats: stats,
+            languages: languages,
+            activeLanguage: activeLanguage,
+            isSheet: false,
+          ),
+        ),
+      ),
+    );
+  } else {
+    showWortloomSheet<void>(
+      context: context,
+      builder: (_) => Material(
+        color: Colors.transparent,
+        child: _StatsBreakdownCard(
+          stats: stats,
+          languages: languages,
+          activeLanguage: activeLanguage,
+          isSheet: true,
+        ),
+      ),
+    );
+  }
+}
+
+/// Single, quiet inline summary pill designed to sit cleanly alongside
+/// the category tabs (desktop) or date controls (mobile).
 ///
-/// Tapping opens a clean breakdown dialog/sheet showing total entries,
-/// DE / EN / ES language split, category counts, and today's progress.
-class EntryCounterBadge extends StatelessWidget {
+/// Replaces redundant dual counters so the workspace stays calm and uncluttered.
+/// Tapping opens the full notebook breakdown.
+class StatsSummaryPill extends StatelessWidget {
   final EntryStats stats;
+  final List<StudyLanguage> languages;
   final String activeLanguage;
   final bool compact;
 
-  const EntryCounterBadge({
+  const StatsSummaryPill({
     super.key,
     required this.stats,
+    required this.languages,
     required this.activeLanguage,
     this.compact = false,
   });
-
-  void _openBreakdown(BuildContext context) {
-    final isDesktop = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
-    if (isDesktop) {
-      showWortloomDialog<void>(
-        context: context,
-        builder: (_) => Dialog(
-          backgroundColor: Colors.transparent,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
-            child: _StatsBreakdownCard(
-              stats: stats,
-              activeLanguage: activeLanguage,
-              isSheet: false,
-            ),
-          ),
-        ),
-      );
-    } else {
-      showWortloomSheet<void>(
-        context: context,
-        builder: (_) => Material(
-          color: Colors.transparent,
-          child: _StatsBreakdownCard(
-            stats: stats,
-            activeLanguage: activeLanguage,
-            isSheet: true,
-          ),
-        ),
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
-    final label = s.entriesCount(stats.totalAll);
+    final hasToday = stats.todayCount > 0;
+    final micro = AppMotion.microOf(context);
 
-    return Tooltip(
-      message: s.statsTooltip,
-      child: HoverInteractive(
-        onTap: () => _openBreakdown(context),
-        builder: (context, hovered, _) => AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.curve,
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 8.5 : 10,
-            vertical: compact ? 3.5 : 4.5,
+    return HoverInteractive(
+      onTap: () => showStatsBreakdown(
+        context,
+        stats: stats,
+        languages: languages,
+        activeLanguage: activeLanguage,
+      ),
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: micro,
+        curve: AppMotion.curve,
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 9 : 10.5,
+          vertical: compact ? 4.5 : 5,
+        ),
+        decoration: BoxDecoration(
+          color: hovered ? c.surfaceHover : c.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: hovered ? c.accentBorder : c.border,
+            width: 1,
           ),
-          decoration: BoxDecoration(
-            color: hovered ? c.surfaceHover : c.surfaceSubtle,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: hovered ? c.borderStrong : c.border,
-              width: 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 5.5,
-                height: 5.5,
-                decoration: BoxDecoration(
-                  color: c.accent,
-                  shape: BoxShape.circle,
-                ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 5.5,
+              height: 5.5,
+              decoration: BoxDecoration(
+                color: hasToday ? c.accent : c.textMuted.withValues(alpha: 0.6),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(width: 5.5),
+            ),
+            const SizedBox(width: 6),
+            if (!compact) ...[
               Text(
-                label,
+                hasToday
+                    ? s.todayAddedBadge(stats.todayCount)
+                    : s.todayEmptyBadge,
                 style: TextStyle(
-                  fontSize: compact ? 11.5 : 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  color: c.textSecondary,
-                  letterSpacing: -0.1,
+                  color: hasToday ? c.accentText : c.textMuted,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  '·',
+                  style: TextStyle(fontSize: 11.5, color: c.textMuted),
+                ),
+              ),
             ],
-          ),
+            Text(
+              compact
+                  ? s.entriesCount(stats.totalAll)
+                  : s.totalSummaryLabel(stats.totalAll),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: c.textSecondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 15,
+              color: hovered ? c.accentText : c.textMuted,
+            ),
+          ],
         ),
       ),
     );
@@ -109,11 +151,13 @@ class EntryCounterBadge extends StatelessWidget {
 
 class _StatsBreakdownCard extends StatelessWidget {
   final EntryStats stats;
+  final List<StudyLanguage> languages;
   final String activeLanguage;
   final bool isSheet;
 
   const _StatsBreakdownCard({
     required this.stats,
+    required this.languages,
     required this.activeLanguage,
     required this.isSheet,
   });
@@ -122,6 +166,14 @@ class _StatsBreakdownCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
+
+    StudyLanguage? activeObj;
+    for (final l in languages) {
+      if (l.code == activeLanguage) {
+        activeObj = l;
+        break;
+      }
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -133,8 +185,8 @@ class _StatsBreakdownCard extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(22, isSheet ? 12 : 20, 22, 22),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(24, isSheet ? 12 : 22, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -182,7 +234,7 @@ class _StatsBreakdownCard extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
 
               // Primary totals row
               Row(
@@ -194,14 +246,14 @@ class _StatsBreakdownCard extends StatelessWidget {
                       highlight: true,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: _MetricTile(
                       label: s.totalWordsLabel,
                       value: '${stats.totalWordsAll}',
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: _MetricTile(
                       label: s.today,
@@ -210,64 +262,66 @@ class _StatsBreakdownCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
 
-              // Language breakdown (DE / EN / ES)
-              Text(
-                s.languageSplitHeading,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.9,
-                  color: c.textMuted,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _BreakdownRow(
-                label: s.studyLanguageWithCode('de'),
-                count: stats.totalDe,
-                total: stats.totalAll,
-                active: activeLanguage == 'de',
-              ),
-              const SizedBox(height: 7),
-              _BreakdownRow(
-                label: s.studyLanguageWithCode('en'),
-                count: stats.totalEn,
-                total: stats.totalAll,
-                active: activeLanguage == 'en',
-              ),
-              const SizedBox(height: 7),
-              _BreakdownRow(
-                label: s.studyLanguageWithCode('es'),
-                count: stats.totalEs,
-                total: stats.totalAll,
-                active: activeLanguage == 'es',
-              ),
-              const SizedBox(height: 18),
+              if (languages.isNotEmpty) ...[
+                const SizedBox(height: 20),
 
-              // Active language category breakdown
-              Text(
-                s.activeLanguageCategoriesHeading(activeLanguage),
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.9,
-                  color: c.textMuted,
+                // Dynamic language breakdown
+                Text(
+                  s.languageSplitHeading,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.9,
+                    color: c.textMuted,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              _CategoryCountRow(
-                label: s.categoryPlural('word'),
-                count: stats.activeWords,
-              ),
-              _CategoryCountRow(
-                label: s.categoryPlural('grammar'),
-                count: stats.activeGrammar,
-              ),
-              _CategoryCountRow(
-                label: s.categoryPlural('sentence'),
-                count: stats.activeSentences,
-              ),
+                const SizedBox(height: 8),
+                for (var i = 0; i < languages.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  _BreakdownRow(
+                    label: s.studyLanguageWithCode(
+                      languages[i].code,
+                      displayName: languages[i].name,
+                      shortCode: languages[i].shortCode,
+                    ),
+                    count: stats.countForLanguage(languages[i].code),
+                    total: stats.totalAll,
+                    active: activeLanguage == languages[i].code,
+                  ),
+                ],
+              ],
+
+              if (activeLanguage.isNotEmpty) ...[
+                const SizedBox(height: 20),
+
+                // Active language category breakdown
+                Text(
+                  s.activeLanguageCategoriesHeading(
+                    activeLanguage,
+                    displayName: activeObj?.name,
+                  ),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.9,
+                    color: c.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _CategoryCountRow(
+                  label: s.categoryPlural('word'),
+                  count: stats.activeWords,
+                ),
+                _CategoryCountRow(
+                  label: s.categoryPlural('grammar'),
+                  count: stats.activeGrammar,
+                ),
+                _CategoryCountRow(
+                  label: s.categoryPlural('sentence'),
+                  count: stats.activeSentences,
+                ),
+              ],
             ],
           ),
         ),
@@ -296,7 +350,7 @@ class _MetricTile extends StatelessWidget {
         color: highlight ? c.accentSoft : c.canvas,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: highlight ? c.accent.withValues(alpha: 0.3) : c.border,
+          color: highlight ? c.accentBorder : c.border,
           width: 1,
         ),
       ),
@@ -309,7 +363,7 @@ class _MetricTile extends StatelessWidget {
               fontSize: 20,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.5,
-              color: highlight ? c.accent : c.textPrimary,
+              color: highlight ? c.accentText : c.textPrimary,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -353,15 +407,19 @@ class _BreakdownRow extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? c.textPrimary : c.textSecondary,
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: active ? c.textPrimary : c.textSecondary,
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
               '$count',
               style: TextStyle(
@@ -380,7 +438,9 @@ class _BreakdownRow extends StatelessWidget {
             height: 5,
             color: c.surfaceSubtle,
             alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
+            child: AnimatedFractionallySizedBox(
+              duration: AppMotion.standardOf(context),
+              curve: AppMotion.curve,
               widthFactor: ratio,
               child: Container(
                 color: active ? c.accent : c.borderStrong,

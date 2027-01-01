@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:wortloom/l10n/app_strings.dart';
 import 'package:wortloom/models/entry_model.dart';
+import 'package:wortloom/models/language_model.dart';
 import 'package:wortloom/theme/app_motion.dart';
 import 'package:wortloom/theme/app_theme.dart';
 import 'package:wortloom/widgets/special_char_bar.dart';
@@ -8,17 +10,17 @@ import 'package:wortloom/widgets/special_char_bar.dart';
 /// Editorial add/edit entry surface.
 ///
 /// Renders as a centered dialog on desktop and a keyboard-aware bottom sheet
-/// on mobile, with inline German/Spanish character insertion and tag management.
+/// on mobile, with dynamic special-character / mini-keyboard insertion and tag management.
 class EntryEditorSheet extends StatefulWidget {
   final EntryModel? initial;
-  final String language; // 'de' | 'en' | 'es'
+  final StudyLanguage language;
   final String category; // 'word' | 'grammar' | 'sentence'
   final Future<void> Function(EntryModel entry) onSave;
 
   const EntryEditorSheet({
     super.key,
     this.initial,
-    this.language = 'de',
+    required this.language,
     required this.category,
     required this.onSave,
   });
@@ -75,9 +77,7 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   }
 
   void _addTagFromInput() {
-    var tag = _tagController.text.trim();
-    if (tag.startsWith('#')) tag = tag.substring(1);
-    tag = tag.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final tag = EntryModel.sanitizeTag(_tagController.text).toLowerCase();
     if (tag.isEmpty || tag.contains('#') || _tagSet.contains(tag)) {
       _tagController.clear();
       _tagFocus.requestFocus();
@@ -109,8 +109,7 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
   bool _commitPendingTag() {
     final raw = _tagController.text.trim();
     if (raw.isEmpty) return true;
-    var tag = raw.startsWith('#') ? raw.substring(1) : raw;
-    tag = tag.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final tag = EntryModel.sanitizeTag(raw).toLowerCase();
     if (tag.isNotEmpty && !tag.contains('#') && !_tagSet.contains(tag)) {
       if (_tags.length >= EntryModel.maxTags) {
         return false;
@@ -162,7 +161,7 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
       await widget.onSave(
         EntryModel(
           id: widget.initial?.id ?? '',
-          language: widget.initial?.language ?? widget.language,
+          language: widget.initial?.language ?? widget.language.code,
           type: _category,
           mainText: main,
           subText: sub,
@@ -196,8 +195,8 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
     final c = WortloomColors.of(context);
     final s = AppStrings.of(context);
     final isWide = MediaQuery.of(context).size.width >= AppBreakpoints.desktop;
-    final effectiveLang = widget.initial?.language ?? widget.language;
-    final showCharBar = SpecialCharBar.supportsLanguage(effectiveLang);
+    final lang = widget.language;
+    final showCharBar = lang.specialChars.isNotEmpty;
     final isMainMultiline = _category == 'sentence';
     final isSubMultiline = _category != 'word';
 
@@ -256,7 +255,7 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
                             border: Border.all(color: c.border, width: 1),
                           ),
                           child: Text(
-                            s.studyLanguageName(effectiveLang),
+                            lang.name,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -311,6 +310,9 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
                 controller: _mainController,
                 focusNode: _mainFocus,
                 autofocus: widget.initial == null,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(EntryModel.maxMainTextLength),
+                ],
                 onChanged: (_) {
                   if (_validationError != null) {
                     setState(() => _validationError = null);
@@ -327,13 +329,17 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
                     isMainMultiline ? TextInputAction.newline : TextInputAction.next,
                 onSubmitted: isMainMultiline ? null : (_) => _subFocus.requestFocus(),
                 decoration: InputDecoration(
-                  hintText: s.editorMainHint(effectiveLang, _category),
+                  hintText: s.editorMainHint(lang.code, _category),
                 ),
               ),
 
               if (showCharBar) ...[
                 const SizedBox(height: 10),
-                SpecialCharBar(language: effectiveLang, onInsert: _insertChar),
+                SpecialCharBar(
+                  shortCode: lang.shortCode,
+                  chars: lang.specialChars,
+                  onInsert: _insertChar,
+                ),
               ],
 
               const SizedBox(height: 16),
@@ -344,6 +350,9 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
               TextField(
                 controller: _subController,
                 focusNode: _subFocus,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(EntryModel.maxSubTextLength),
+                ],
                 onChanged: (_) {
                   if (_validationError != null) {
                     setState(() => _validationError = null);
@@ -364,46 +373,72 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
 
               // Tags field
               _FieldLabel(label: s.tagsLabel, optional: true),
-              if (_tags.isNotEmpty) ...[
-                const SizedBox(height: 7),
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
-                  children: [
-                    for (final tag in _tags)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: c.border, width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+              WortloomAnimatedSize(
+                duration: AppMotion.micro,
+                alignment: Alignment.topLeft,
+                child: _tags.isNotEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
                           children: [
-                            Text(
-                              '#$tag',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: c.textPrimary,
+                            for (final tag in _tags)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8.5,
+                                  vertical: 3.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.accentSoft,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: c.accentBorder,
+                                    width: 1,
+                                  ),
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 220),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          '#$tag',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: c.accentText,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      GestureDetector(
+                                        onTap: () => _removeTag(tag),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 13,
+                                          color: c.accentText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            GestureDetector(
-                              onTap: () => _removeTag(tag),
-                              child: Icon(Icons.close_rounded, size: 13, color: c.textMuted),
-                            ),
                           ],
                         ),
-                      ),
-                  ],
-                ),
-              ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
               const SizedBox(height: 8),
               TextField(
                 controller: _tagController,
                 focusNode: _tagFocus,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(EntryModel.maxTagLength + 1),
+                ],
                 style: TextStyle(fontSize: 13.5, color: c.textPrimary),
                 onSubmitted: (_) => _addTagFromInput(),
                 textInputAction: TextInputAction.done,
@@ -420,24 +455,30 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
                   suffixIcon: _tagController.text.trim().isNotEmpty && !_saving
                       ? IconButton(
                           onPressed: _addTagFromInput,
-                          icon: Icon(Icons.add_rounded, size: 18, color: c.accent),
+                          icon: Icon(Icons.add_rounded, size: 18, color: c.accentText),
                           tooltip: s.addTagTooltip,
                         )
                       : null,
                 ),
               ),
 
-              if (_validationError != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _validationError!,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: c.destructive,
-                  ),
-                ),
-              ],
+              WortloomAnimatedSize(
+                duration: AppMotion.micro,
+                alignment: Alignment.topLeft,
+                child: _validationError != null
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          _validationError!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: c.destructive,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
 
               const SizedBox(height: 20),
 
@@ -544,7 +585,7 @@ class _CategoryPill extends StatelessWidget {
     return HoverInteractive(
       onTap: onTap,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: AppMotion.fast,
+        duration: AppMotion.microOf(context),
         curve: AppMotion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
         decoration: BoxDecoration(
@@ -554,7 +595,7 @@ class _CategoryPill extends StatelessWidget {
           borderRadius: BorderRadius.circular(9),
           border: Border.all(
             color: selected
-                ? c.accent.withValues(alpha: 0.4)
+                ? c.accentBorder
                 : (hovered ? c.borderStrong : c.border),
             width: 1,
           ),
@@ -564,7 +605,7 @@ class _CategoryPill extends StatelessWidget {
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: selected ? c.accent : c.textSecondary,
+            color: selected ? c.accentText : c.textSecondary,
           ),
         ),
       ),

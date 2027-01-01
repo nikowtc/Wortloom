@@ -3,7 +3,7 @@ rules_version = '2';
 // Wortloom Cloud Firestore Security Rules
 // Paste directly into Firebase Console -> Firestore Database -> Rules.
 // Strictly isolates every user's notebook under users/{userId}/entries/{entryId}
-// and requires a verified email address for all database access.
+// and users/{userId}/languages/{langId}, requiring a verified email address.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -14,9 +14,21 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function validLanguageCode(code) {
+      return code is string
+        && code.size() >= 1
+        && code.size() <= 24
+        && code.matches('^[a-z0-9_-]+$');
+    }
+
     // Exactly the fields written by the app (EntryModel.toFirestore + createdAt).
     function entryFields() {
       return ['language', 'type', 'mainText', 'subText', 'searchKey', 'tags', 'createdAt'];
+    }
+
+    // Exactly the fields written by the app (StudyLanguage.toFirestore).
+    function languageFields() {
+      return ['code', 'name', 'shortCode', 'specialChars', 'sortOrder'];
     }
 
     function optionalString(data, field, maxLen) {
@@ -25,16 +37,57 @@ service cloud.firestore {
     }
 
     // Size limits: keep in sync with EntryModel.max* constants.
+    // Uses join('\n') to guarantee every element is a string (non-strings fail
+    // evaluation and deny) and RE2 UTF-8 regex to forbid control/newline chars
+    // while allowing all Unicode scripts (Latin, Cyrillic, CJK, Azerbaijani, etc.).
+    function validTags(data) {
+      return !('tags' in data)
+        || (data.tags is list
+            && data.tags.size() <= 100
+            && (data.tags.size() == 0
+                || (data.tags.join('\n').size() <= 6100
+                    && data.tags.join('\n').matches('^[^\\x00-\\x1f\\x7f]{1,60}(\\n[^\\x00-\\x1f\\x7f]{1,60})*$'))));
+    }
+
+    // Size limits: keep in sync with StudyLanguage.max* constants.
+    function validSpecialChars(data) {
+      return !('specialChars' in data)
+        || (data.specialChars is list
+            && data.specialChars.size() <= 80
+            && (data.specialChars.size() == 0
+                || (data.specialChars.join('\n').size() <= 400
+                    && data.specialChars.join('\n').matches('^[^\\x00-\\x1f\\x7f]{1,4}(\\n[^\\x00-\\x1f\\x7f]{1,4})*$'))));
+    }
+
+    // Size limits: keep in sync with EntryModel.max* constants.
     function validEntry(data) {
       return data.keys().hasAll(['language', 'type', 'mainText'])
-        && data.language in ['de', 'en', 'es']
+        && validLanguageCode(data.language)
         && data.type in ['word', 'grammar', 'sentence']
         && data.mainText is string
         && data.mainText.size() > 0
         && data.mainText.size() <= 5000
         && optionalString(data, 'subText', 20000)
         && optionalString(data, 'searchKey', 60000)
-        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 100));
+        && validTags(data);
+    }
+
+    // Size limits: keep in sync with StudyLanguage.max* constants.
+    function validLanguageDoc(langId, data) {
+      return validLanguageCode(langId)
+        && data.keys().hasAll(['code', 'name', 'shortCode'])
+        && data.code == langId
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 60
+        && data.shortCode is string
+        && data.shortCode.size() > 0
+        && data.shortCode.size() <= 4
+        && validSpecialChars(data)
+        && (!('sortOrder' in data)
+            || (data.sortOrder is int
+                && data.sortOrder >= 0
+                && data.sortOrder <= 100000));
     }
 
     // User-scoped notebook entries
@@ -42,18 +95,35 @@ service cloud.firestore {
       allow read, delete: if isVerifiedOwner(userId);
 
       allow create: if isVerifiedOwner(userId)
+        && entryId.size() > 0
+        && entryId.size() <= 500
         && request.resource.data.keys().hasOnly(entryFields())
         && validEntry(request.resource.data)
-        && (!('createdAt' in request.resource.data)
-            || request.resource.data.createdAt is timestamp);
+        && 'createdAt' in request.resource.data
+        && request.resource.data.createdAt is timestamp;
 
       // Only the changed keys are checked against the allow-list, so older
       // documents that may carry legacy fields remain editable.
+      // Existing createdAt timestamps are strictly immutable on update.
       allow update: if isVerifiedOwner(userId)
+        && entryId.size() > 0
+        && entryId.size() <= 500
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(entryFields())
         && validEntry(request.resource.data)
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdAt'])
-            || request.resource.data.createdAt is timestamp);
+        && (!('createdAt' in resource.data)
+            ? (!('createdAt' in request.resource.data)
+                || request.resource.data.createdAt is timestamp)
+            : ('createdAt' in request.resource.data
+                && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    // User-scoped study language notebooks & custom alphabet keys
+    match /users/{userId}/languages/{langId} {
+      allow read, delete: if isVerifiedOwner(userId);
+
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource.data.keys().hasOnly(languageFields())
+        && validLanguageDoc(langId, request.resource.data);
     }
 
     // User profile document: the app never writes it, so writes are closed.
